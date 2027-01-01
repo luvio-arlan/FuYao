@@ -139,6 +139,10 @@ final class RevealTests: XCTestCase {
         XCTAssertTrue(target.present(at: target.center, among: local, window: 7, bounds: bounds, masks: []))
         let changed = try WindowWords.words(scene("保存并发送"), excluding: [], around: target.rect)
         XCTAssertFalse(target.present(at: target.center, among: changed, window: 7, bounds: bounds, masks: []))
+        // The same label elsewhere cannot stand in for the missing target.
+        let removed = try WindowWords.words(scene(""), excluding: [], around: target.rect)
+        XCTAssertTrue(removed.isEmpty)
+        XCTAssertFalse(target.present(at: target.center, among: removed, window: 7, bounds: bounds, masks: []))
         XCTAssertTrue(try WindowWords.words(frame, excluding: [target.rect], around: target.rect).isEmpty)
         XCTAssertThrowsError(try WindowWords.words(frame, excluding: [], around: .null))
     }

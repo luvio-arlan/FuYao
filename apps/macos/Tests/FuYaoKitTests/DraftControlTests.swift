@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import XCTest
 @testable import FuYaoKit
 
@@ -10,8 +11,20 @@ final class DraftControlTests: XCTestCase {
         XCTAssertEqual(turn.scope, .form)
         engine.enter(turn.scope)
         let fields: [Scan.Raw] = ["姓名", "工号", "部门"].map { .init(role: "AXTextField", label:$0, edit: true) }
-        _ = try engine.brain.observe(.init(app: "Example", window: "Form", windowKey: "one", elements: fields))
+        // Use the same observation → issue → bind protocol as a real proposal.
+        // No network transport or AX actions are involved.
+        try engine.brain.call("configure", ["profile":["dialect":"chat", "id":"fixture",
+            "baseUrl":"http://127.0.0.1:11434/v1", "model":"test"]])
+        var clock = SceneClock<Int>()
+        var shot = Scan.Shot(app: "Example", window: "Form", windowKey: "one", elements: fields)
+        shot.windowRef = AXUIElementCreateApplication(1)
+        shot.refs = fields.indices.map { AXUIElementCreateApplication(pid_t($0 + 2)) }
+        shot.sample = clock.capture(instance: 1, window: shot.windowKey, focus: 1, at: 100)
+        engine.seenShot = shot
+        _ = try engine.brain.observe(shot)
         try engine.brain.call("begin", ["text": text, "mode":turn.scope.rawValue, "fresh":true, "screen":true])
+        engine.basis = Basis(shot, [], pictured: false)
+        _ = try engine.brain.call("request")
         return engine
     }
     private func act(_ steps: [[String:String]]) -> [String:Any] {
@@ -27,6 +40,22 @@ final class DraftControlTests: XCTestCase {
         XCTAssertTrue(e.steps.isEmpty)
         XCTAssertNil(e.confirmation)
         XCTAssertEqual(e.egressBytes,0)
+    }
+
+    func testNoFormProposalWithoutItsOriginalWindowAndFields() throws {
+        let e = try form()
+        let shot = try XCTUnwrap(e.seenShot)
+        let fields = [act([first, second])]
+        e.seenShot?.windowRef = AXUIElementCreateApplication(99)
+        XCTAssertThrowsError(try e.proposedFields(fields))
+        e.seenShot = shot
+        e.seenShot?.refs[1] = AXUIElementCreateApplication(98)
+        XCTAssertThrowsError(try e.proposedFields(fields))
+        e.seenShot = shot
+        e.basis = nil
+        XCTAssertThrowsError(try e.proposedFields(fields))
+        XCTAssertTrue(e.steps.isEmpty)
+        XCTAssertEqual(e.egressBytes, 0)
     }
 
     func testMalformedOrParallelEditCannotStartABatch() throws {

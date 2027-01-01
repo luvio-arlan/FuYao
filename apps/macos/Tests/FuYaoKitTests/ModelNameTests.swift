@@ -21,7 +21,13 @@ final class ModelNameTests: XCTestCase {
     }
 
     func testDatedVariantsStayApart() {
-        XCTAssertEqual(ModelName.list(["gpt-5", "gpt-5-2025-08-07", "o3"]), ["GPT 5", "GPT 5（2025-08-07）", "o3"])
+        let previous: AppLanguage = AppLanguage.usesEnglish ? .english : .chinese
+        defer { AppLanguage.apply(previous) }
+        let names = ["gpt-5", "gpt-5-2025-08-07", "o3"]
+        AppLanguage.apply(.chinese)
+        XCTAssertEqual(ModelName.list(names), ["GPT 5", "GPT 5（2025-08-07）", "o3"])
+        AppLanguage.apply(.english)
+        XCTAssertEqual(ModelName.list(names), ["GPT 5", "GPT 5 (2025-08-07)", "o3"])
         let odd = ModelName.list(["a/phi-4", "b/phi-4"])
         XCTAssertEqual(Set(odd).count, 2)
     }

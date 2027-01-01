@@ -291,6 +291,8 @@ E10 在 Linux 使用隔离 Python 环境里的 Pillow 13.0.0、tesserocr 2.13.0�
 
 旧框左右各加一个像素、上下各六个像素是刻意裁掉上下文的对照。留白组左右各加五倍文字高度且至少 80 点，上下各加两倍高度且至少 28 点。按实际像素边界向外取整，裁切不改变识别分辨率，原图遮罩不变。裁切和判断进程都不接收场景类型。行级置信度仅为本引擎读数，不能换算为 Vision 分数。Mac 运行 `(cd apps/macos && swift test --filter RevealTests/testVisionCropKeepsWindowCoordinatesSuffixAndMasks)`。Vision 实验调用 `WindowWords.words(_:excluding:around:)`，日常投递仍用整窗。
 
+macOS 26.7.3 的 Vision 对一处「保存」整窗可读，裁切后返回零项。现在仅当局部为空且目标未被遮罩时，才在同一张已遮罩帧上做一次整窗识别，只返回与原区域相交的完整读数。不得拼接旧帧、裁掉「并发送」或用远处同名按钮替代。该实验路径的计时须包含整窗回退，旧 Linux 裁切数据不能用作 Mac 性能数字。
+
 E10b 使用同一环境运行 `python3 -B scripts/compare_context.py > "$envdir/context.csv"`。固定整窗 OCR，另比较三种像素变化否决条件。whole 要求全部块不变，region 要求包含局部框的所有块不变，ring 允许只在原目标向外 3 点所接触的块内变化。实验向独立 Swift 进程传入合成灰阶图，进程不接收场景名。耗时含当前帧块摘要与选区复查，未计进程、管道、色彩转换、整窗 OCR 和 AX。外围策略无法发现远处换项目，整窗策略会拒绝无关的时钟变化。对照组的通过仅表示候选点击没有被这道检查阻止。
 
 ### 手动指引的点击

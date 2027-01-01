@@ -106,7 +106,7 @@ enum WindowWords {
         try Task.checkCancellation()
         try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
         try Task.checkCancellation()
-        return (request.results ?? []).compactMap { result -> Word? in
+        let lines = (request.results ?? []).compactMap { result -> Word? in
             // 系统只给 0.3、0.5、1 三档，认对的中文也常是 0.5。点之前还会重读核对。
             guard let best = result.topCandidates(1).first, best.confidence >= 0.25 else { return nil }
             let text = best.string.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -120,6 +120,12 @@ enum WindowWords {
             let a = ($0.rect.minY / 8).rounded(), b = ($1.rect.minY / 8).rounded()
             return a == b ? $0.rect.minX < $1.rect.minX : a < b
         }
+        // Vision can miss a short label in a small crop. Retry on the exact
+        // same masked frame only for an empty result. Never replace a changed
+        // label or copy in a match from a different part of the window.
+        guard let target, lines.isEmpty, !areas.contains(where: { $0.intersects(target) }),
+              bounds != frame.bounds else { return lines }
+        return try words(frame, excluding: areas).filter { bounds.intersects($0.rect) }
     }
 }
 
