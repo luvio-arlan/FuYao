@@ -662,9 +662,11 @@ extension TaskEngine {
         let d = try brain.call("disclose")
         guard d["needed"] as? Bool == true else { return .once }
         let scope = Set(d["scope"] as? [String] ?? [])
+        let session = models.session
+        let image = d["newImage"] as? Bool == true
         phase = .asking
         consent = Consent(
-            model: p.short, name: p.displayName, host: p.host, screen: scope.contains("screen"), image: d["newImage"] as? Bool == true, notes: scope.contains("notes"),
+            model: p.short, name: p.displayName, host: p.host, screen: scope.contains("screen"), image: image, notes: scope.contains("notes"),
             windows: d["windows"] as? [String] ?? [], files: d["files"] as? [String] ?? [],
             masked: (d["masked"] as? [[String: Any]] ?? []).compactMap { m in
                 guard let k = m["kind"] as? String, let n = m["count"] as? Int else { return nil }
@@ -679,13 +681,13 @@ extension TaskEngine {
         nextImage = nil
         try Task.checkCancellation()
         switch a {
-        case .always:
-            models.trust(p.id, true)
-            fallthrough
-        case .once:
+        case .always, .once:
             // A file can change while the user reads the disclosure.
             try await files.verify()
+            try Task.checkCancellation()
+            guard models.session == session, models.active?.id == p.id else { throw CancellationError() }
             try brain.call("consent", ["granted": true])
+            if a == .always { models.rememberConsent(p.id, image: image, session: session) }
             ledger.log("egress_allowed", ["always": a == .always])
         case .wordsOnly, .no: break
         }
@@ -698,8 +700,7 @@ extension TaskEngine {
         ledger.trace("wait_end")
         consentReply = nil
         // 附件和搜索每次另说。窗口画面可以一并许可，但要用户在那张卡上亲手选。
-        let image = consent?.image == true, onceOnly = consent?.search != nil || consent?.files.isEmpty == false
-        if image, !onceOnly, a == .always, let id = models.activeId { models.allowWatching(id, true) }
+        let onceOnly = consent?.search != nil || consent?.files.isEmpty == false
         consent = nil
         c.resume(returning: onceOnly && a == .always ? .once : a)
         if a == .no {

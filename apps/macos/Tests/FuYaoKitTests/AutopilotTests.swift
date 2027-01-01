@@ -178,6 +178,23 @@ final class AutopilotTests: XCTestCase {
         XCTAssertEqual(e.egressBytes, 0)
     }
 
+    func testApprovalCannotTransferAfterSwitchOrStop() async throws {
+        for stop in [false, true] {
+            let e = engine(base: "https://model.invalid/v1")
+            e.submit("替我写一首关于海的诗")
+            for _ in 0..<200 where e.consent == nil { try await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertEqual(e.consent?.host, "model.invalid")
+            // 同一主线程回合里撤回，不给网络请求调度机会。
+            e.reply(.always)
+            if stop { e.stop() }
+            else { e.models.goOffline() }
+            await settle(e)
+            XCTAssertNil(e.consent)
+            XCTAssertFalse(e.models.list.contains { $0.trusted || $0.watches == true })
+            XCTAssertEqual(e.egressBytes, 0)
+        }
+    }
+
     func testFilesAreReadWrittenAndCheckedOnDisk() async throws {
         let src = dir.appending(path: "会议.md")
         try "第一条：周五前交报告".write(to: src, atomically: true, encoding: .utf8)
@@ -863,7 +880,7 @@ final class AutopilotTests: XCTestCase {
     private func speaking(_ turns: [FakeModel.Turn]) async throws -> (TaskEngine, Rehearsal, FakeModel) {
         let (e, r, m) = try await rehearse([bye] + turns, "看一下留言板")
         await settle(e)
-        if let id = e.models.activeId { e.models.trust(id, true) }
+        if let id = e.models.activeId { e.models.rememberConsent(id, image: false, session: e.models.session) }
         return (e, r, m)
     }
 

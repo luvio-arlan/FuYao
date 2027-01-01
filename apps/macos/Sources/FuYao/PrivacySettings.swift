@@ -104,6 +104,7 @@ struct PrivacyPage: View {
     @State private var hasRecords = false
     @State private var confirmClear = false
     @State private var couldNotClear = false
+    @State private var couldNotRevoke = false
     private var trusted: [ModelProfile] { store.list.filter { $0.trusted && !$0.local } }
     var body: some View {
         Sheet(title: L("隐私与数据", "Privacy & Data")) {
@@ -114,7 +115,7 @@ struct PrivacyPage: View {
                           value: $store.mask)
                 ForEach(trusted) { p in
                     Row(title: p.displayName, detail: (p.watches == true ? L("可以发文字和窗口画面给 ", "Approved for text and window images at ") : L("可以发文字给 ", "Approved for text at ")) + p.host) {
-                        Button(L("撤回授权", "Revoke")) { store.trust(p.id, false) }.buttonStyle(PillButton(kind: .soft))
+                        Button(L("撤回授权", "Revoke")) { couldNotRevoke = !store.revoke(p.id) }.buttonStyle(PillButton(kind: .soft))
                     }
                 }
             }
@@ -161,6 +162,11 @@ struct PrivacyPage: View {
             }
         }
         .onAppear { hasRecords = !engine.ledger.recordedFiles().isEmpty }
+        .alert(L("本次已撤回，未能保存", "Revoked for this session only"), isPresented: $couldNotRevoke) {
+            Button(L("知道了", "OK"), role: .cancel) {}
+        } message: {
+            Text(L("重新打开扶摇后请核对并再次撤回授权。", "Check and revoke this permission again when you reopen FuYao."))
+        }
         .alert(L("无法清除诊断记录", "Couldn’t clear the diagnostic files"), isPresented: $couldNotClear) {
             Button(L("知道了", "OK"), role: .cancel) {}
         }

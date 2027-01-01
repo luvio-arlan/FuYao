@@ -19,8 +19,10 @@ extension ModelStore {
         var q = URLRequest(url: url)
         q.httpMethod = "POST"
         q.httpBody = body
+        let owner = session
         let key = try await credential(p, force: refresh)
         try Task.checkCancellation()
+        guard session == owner, active?.id == p.id else { throw CancellationError() }
         for h in request["headers"] as? [[String]] ?? [] where h.count == 2 {
             if h[1].contains("{key}") {
                 if !key.isEmpty { q.setValue(h[1].replacingOccurrences(of: "{key}", with: key), forHTTPHeaderField: h[0]) }

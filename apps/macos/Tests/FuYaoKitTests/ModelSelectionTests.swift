@@ -41,7 +41,7 @@ final class ModelSelectionTests: XCTestCase {
         var p = try XCTUnwrap(store.list.first { $0.id == "openai" })
         p.added = true
         store.put(p)
-        store.trust(p.id, true)
+        store.rememberConsent(p.id, image: false, session: store.session)
         p = try XCTUnwrap(store.active)
         XCTAssertTrue(p.trusted)
         p.model = "gpt-6.3-astra"
@@ -50,6 +50,115 @@ final class ModelSelectionTests: XCTestCase {
         p.baseUrl = "https://custom.invalid/v1"
         do { _ = try await store.credential(p); XCTFail("Should never reuse the saved key on a new service") }
         catch { XCTAssertTrue(error is Brain.Refusal) }
+    }
+
+    @MainActor func testOldEditorCannotRestoreRevokedGrantsOrReplaceNewOnes() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ModelStore(support: root)
+        var p = try XCTUnwrap(store.list.first { $0.id == "openai" })
+        p.added = true
+        store.put(p)
+        let session = store.session
+        store.rememberConsent(p.id, image: true, session: session)
+        store.put(p)
+        let stale = try XCTUnwrap(store.active)
+        XCTAssertTrue(stale.trusted)
+        XCTAssertEqual(stale.watches, true)
+        var changes = 0
+        store.onChange = { changes += 1 }
+        store.revoke(p.id)
+        store.revoke(p.id)
+        XCTAssertEqual(changes, 1)
+        XCTAssertNotEqual(store.session, session)
+        store.put(stale)
+        store.rememberConsent(p.id, image: true, session: session)
+        XCTAssertFalse(try XCTUnwrap(store.active).trusted)
+        XCTAssertNil(store.active?.watches)
+        let reopened = ModelStore(support: root)
+        XCTAssertFalse(try XCTUnwrap(reopened.active).trusted)
+        XCTAssertNil(reopened.active?.watches)
+    }
+
+    @MainActor func testCredentialsEndPriorSessionEvenForTheSameProviderAndModel() async throws {
+        for id in ["openai", "chatgpt"] {
+            let store = ModelStore(support: nil)
+            var p = try XCTUnwrap(store.list.first { $0.id == id })
+            p.added = true
+            store.put(p)
+            let session = store.session
+            store.rememberConsent(id, image: true, session: session)
+            let sight = Eyesight(error: 4, hits: 5, of: 5)
+            store.measured(session, sight)
+            let stale = try XCTUnwrap(store.active)
+            XCTAssertEqual(stale.sight, sight)
+            XCTAssertTrue(stale.trusted)
+            XCTAssertTrue(store.prepareCredentialChange(id))
+            store.put(stale)
+            store.rememberConsent(id, image: true, session: session)
+            store.measured(session, sight)
+            XCTAssertNotEqual(store.session, session)
+            XCTAssertFalse(try XCTUnwrap(store.active).trusted)
+            XCTAssertNil(store.active?.watches)
+            XCTAssertNil(store.active?.sight)
+        }
+    }
+
+    @MainActor func testImageGrantRequiresVisionAndCannotFollowSwitches() async throws {
+        let store = ModelStore(support: nil)
+        var p = try XCTUnwrap(store.list.first { $0.id == "openai" })
+        p.added = true
+        store.put(p)
+        let initial = store.session
+        store.rememberConsent(p.id, image: true, session: initial)
+        let old = try XCTUnwrap(store.active)
+        XCTAssertEqual(old.watches, true)
+        p.vision = false
+        store.put(p)
+        store.rememberConsent(p.id, image: true, session: store.session)
+        XCTAssertNil(store.active?.watches)
+        XCTAssertTrue(try XCTUnwrap(store.active).trusted)
+        store.put(old)
+        XCTAssertNil(store.active?.watches)
+        store.goOffline()
+        store.use(p.id)
+        store.rememberConsent(p.id, image: true, session: initial)
+        XCTAssertNil(store.active?.watches)
+        var second = try XCTUnwrap(store.list.first { $0.id == "anthropic" })
+        second.added = true
+        store.put(second)
+        store.use(second.id)
+        let current = store.session
+        store.revoke(p.id)
+        XCTAssertEqual(store.session, current)
+        store.rememberConsent(p.id, image: true, session: current)
+        XCTAssertFalse(try XCTUnwrap(store.active).trusted)
+        XCTAssertNil(store.active?.watches)
+    }
+
+    @MainActor func testOrphanedImageGrantIsDiscardedAndUnwritableSettingsBlockKeyChange() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "models.json")
+        let store = ModelStore(support: root)
+        var p = try XCTUnwrap(store.list.first { $0.id == "openai" })
+        p.added = true
+        store.put(p)
+        store.rememberConsent(p.id, image: true, session: store.session)
+        var content = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var profiles = try XCTUnwrap(content["list"] as? [[String: Any]])
+        let index = try XCTUnwrap(profiles.firstIndex { $0["id"] as? String == p.id })
+        profiles[index]["trusted"] = false
+        content["list"] = profiles
+        try JSONSerialization.data(withJSONObject: content).write(to: url)
+        let loaded = ModelStore(support: root)
+        XCTAssertEqual(loaded.active?.id, p.id)
+        XCTAssertNil(loaded.active?.watches)
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        XCTAssertFalse(store.prepareCredentialChange(p.id))
+        XCTAssertFalse(try XCTUnwrap(store.active).trusted)
+        XCTAssertNil(store.active?.watches)
     }
 
     @MainActor func testBundledModelRejectsNetworkSubstitutionAndNeverReadsAKey() async throws {

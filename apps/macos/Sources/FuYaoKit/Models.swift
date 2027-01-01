@@ -24,11 +24,11 @@ public struct ModelProfile: Codable, Identifiable, Equatable, Sendable {
     /// 不用密钥，用自己的 ChatGPT 账号登录，花订阅里的额度。
     public var plan: Bool { id == ChatGPT.id }
     /// 用户选过「以后都允许」：发给它之前不再逐次询问。
-    public var trusted = false
+    public fileprivate(set) var trusted = false
     /// 用户选过「以后都可以看」：看不清时直接把窗口画面发给它，不再一张一张问。
-    public var watches: Bool?
+    public fileprivate(set) var watches: Bool?
     /// 量过一次的眼力。换了模型就作废。
-    public var sight: Eyesight?
+    public fileprivate(set) var sight: Eyesight?
     /// 用户实际接上了它。
     public var added = false
 
@@ -158,8 +158,10 @@ public final class ModelStore {
     public private(set) var list = ModelProfile.presets
     public private(set) var activeId: String?
     /// 外发前把手机号、证件号、邮箱、密钥换成代号。
-    public var mask = true { didSet { if oldValue != mask { save(); onChange() } } }
+    public var mask = true { didSet { if oldValue != mask { save(); invalidate() } } }
     @ObservationIgnored var onChange: () -> Void = {}
+    @ObservationIgnored private(set) var session = UUID()
+    @ObservationIgnored private var signingIn = false
     private let url: URL?
 
     public var active: ModelProfile? { list.first { $0.id == activeId && $0.added && !$0.model.isEmpty } }
@@ -181,6 +183,10 @@ public final class ModelStore {
                 local.added = true
                 list.append(local)
             } else if activeId == ModelProfile.native.id { activeId = nil }
+            // 旧版本更换密钥时可能只撤销文字许可。
+            for i in list.indices where !list[i].trusted || !list[i].vision || !list[i].added {
+                list[i].watches = nil
+            }
         }
         guard let url, let d = try? Data(contentsOf: url), let f = try? JSONDecoder().decode(File.self, from: d) else { return }
         // 用户接上的照旧；没接过的跟着新版本走，多出来的厂商补上。
@@ -188,55 +194,85 @@ public final class ModelStore {
         (activeId, mask) = (f.active, f.mask)
     }
 
-    private func save() {
-        guard let url else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(File(active: activeId, mask: mask, list: list)).write(to: url, options: .atomic)
+    @discardableResult private func save() -> Bool {
+        guard let url else { return true }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(File(active: activeId, mask: mask, list: list)).write(to: url, options: .atomic)
+            return true
+        } catch { return false }
+    }
+
+    private func invalidate() {
+        session = UUID()
+        onChange()
     }
 
     public func use(_ id: String) {
         guard activeId != id, ready.contains(where: { $0.id == id }) else { return }
         activeId = id
         save()
-        onChange()
+        invalidate()
     }
 
     public func goOffline() {
         guard activeId != nil else { return }
         activeId = nil
         save()
-        onChange()
+        invalidate()
     }
 
-    public func put(_ p: ModelProfile) {
+    public func put(_ proposed: ModelProfile) {
         let old = active
+        // 编辑器只能写配置。授权与校准结果只从当前记录继承，不能从旧窗口带回。
+        var p = proposed
+        (p.trusted, p.watches, p.sight) = (false, nil, nil)
         if let i = list.firstIndex(where: { $0.id == p.id }) {
-            var p = p
-            // 换了地址就是换了收件人，之前的长期许可作废。
-            if list[i].baseUrl != p.baseUrl || list[i].model != p.model || list[i].dialect != p.dialect { (p.trusted, p.watches, p.sight) = (false, nil, nil) }
+            let saved = list[i]
+            if saved.added, p.added, saved.baseUrl == p.baseUrl, saved.model == p.model, saved.dialect == p.dialect {
+                p.trusted = saved.trusted
+                if p.vision {
+                    p.sight = saved.sight
+                    if p.trusted { p.watches = saved.watches }
+                }
+            }
             list[i] = p
         } else { list.append(p) }
         if p.added, active == nil { activeId = p.id }
         save()
-        if old != active { onChange() }
+        if old != active { invalidate() }
     }
 
-    public func trust(_ id: String, _ on: Bool) {
-        guard let i = list.firstIndex(where: { $0.id == id }) else { return }
-        list[i].trusted = on
-        if !on { list[i].watches = nil }
+    func rememberConsent(_ id: String, image: Bool, session: UUID) {
+        guard session == self.session, active?.id == id, id != ChatGPT.id || !signingIn,
+              let i = list.firstIndex(where: { $0.id == id }) else { return }
+        list[i].trusted = true
+        if image, list[i].vision { list[i].watches = true }
         save()
     }
 
-    func measured(_ id: String, _ model: String, _ sight: Eyesight) {
-        guard let i = list.firstIndex(where: { $0.id == id && $0.model == model }) else { return }
+    @discardableResult public func revoke(_ id: String) -> Bool {
+        guard let i = list.firstIndex(where: { $0.id == id }), list[i].trusted || list[i].watches == true else { return true }
+        list[i].trusted = false
+        list[i].watches = nil
+        if activeId == id { invalidate() }
+        return save()
+    }
+
+    // 先在磁盘撤销旧权限，再允许钥匙串改写。写盘失败就保留原凭据。
+    func prepareCredentialChange(_ id: String) -> Bool {
+        guard let i = list.firstIndex(where: { $0.id == id && $0.added }) else { return true }
+        list[i].trusted = false
+        list[i].watches = nil
+        list[i].sight = nil
+        if activeId == id { invalidate() }
+        return save()
+    }
+
+    func measured(_ session: UUID, _ sight: Eyesight) {
+        guard self.session == session, let p = active, p.vision,
+              let i = list.firstIndex(where: { $0.id == p.id }) else { return }
         list[i].sight = sight
-        save()
-    }
-
-    public func allowWatching(_ id: String, _ on: Bool) {
-        guard let i = list.firstIndex(where: { $0.id == id }) else { return }
-        list[i].watches = on ? true : nil
         save()
     }
 
@@ -266,7 +302,7 @@ public final class ModelStore {
     public func setKey(_ id: String, _ key: String) -> Bool {
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty, id != ChatGPT.id, id != ModelProfile.native.id, Self.validKey(key) else { return false }
-        return Vault.write(id, key)
+        return prepareCredentialChange(id) && Vault.write(id, key)
     }
     nonisolated static func validKey(_ text: String) -> Bool {
         text.utf8.count < 16_384 && text.utf8.allSatisfy { (33...126).contains($0) }
@@ -279,7 +315,14 @@ public final class ModelStore {
     public var registrations: [(id: String, name: String)] { ChatGPT.registrations.map { ($0.id, $0.email) } }
     public func signIn(registration: String? = nil, new: Bool = false, consent: Bool = false,
                        open: @escaping @Sendable (URL) async -> Void) async throws -> String {
-        try await ChatGPT.shared.signIn(registration: registration, new: new, consent: consent, open: open)
+        guard !signingIn else { throw CancellationError() }
+        guard prepareCredentialChange(ChatGPT.id) else { throw ChatGPT.noKeychain }
+        signingIn = true
+        defer {
+            signingIn = false
+            if activeId == ChatGPT.id { invalidate() }
+        }
+        return try await ChatGPT.shared.signIn(registration: registration, new: new, consent: consent, open: open)
     }
     public func cancelSignIn() { Task { await ChatGPT.shared.cancel() } }
 
@@ -287,7 +330,10 @@ public final class ModelStore {
     func credential(_ p: ModelProfile, force: Bool = false) async throws -> String {
         try p.validate()
         if p.onDevice { return "" }
-        if p.plan { return try await ChatGPT.shared.access(force: force) }
+        if p.plan {
+            guard !signingIn else { throw CancellationError() }
+            return try await ChatGPT.shared.access(force: force)
+        }
         guard let original = list.first(where: { $0.id == p.id }) else { return "" }
         guard p.baseUrl == original.baseUrl else {
             if original.added, !original.local { throw Brain.Refusal(text: L("服务地址变了。请为新地址重新填写密钥。", "Enter a new key for the changed service address.")) }

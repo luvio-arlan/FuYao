@@ -29,6 +29,7 @@ python3 -B scripts/summarize_loop.py "$out/loop.jsonl" --repeat "$n" --strict
 - Linux 门禁已改为自动发现 Python 测试，补齐 4 个原先漏跑的用例。Rust 327 项（含 test-support）、Python 104 项通过。便携 Swift 154 项和两条跨语言回放通过。
 - Mac 复跑依次暴露坐标类型、曲线摘要、窗口旧缓存和 26 SDK 兼容问题。[开发包编译](https://github.com/luvio-arlan/FuYao/actions/runs/53162847009)进一步暴露采样回调并发访问与接管循环的常量改名。Linux 代用时钟 6/6、模拟竞争 20,000 次只领取 1 次。复跑到[焦点复核](https://github.com/luvio-arlan/FuYao/actions/runs/53163882651)，已把复核限定在调用方所在的主线程，等待[原生验证](https://github.com/luvio-arlan/FuYao/actions/workflows/macos-package.yml)。
 - `ad4e78c` 起拆出 [EditCore](ENGINEERING.md#多指针选片)。无目标依赖，单独编译通过。宿主 123 项、剪辑 31 项分别通过，门禁分别报告两个测试包。相同的 10 组 15 fps 素材复验，切点报告逐字节一致，灯塔选片仍为 0、89、193、315、383、450。实验模块暂未加入正式应用的依赖。
+- [模型授权](ENGINEERING.md#模型授权与撤回)复现换密钥残留画面许可、保存旧设置恢复授权两例。用模拟钥匙串重测两例通过，并核对跨会话、关闭视觉、重启、写盘失败。实际钥匙串和账号登录待 Mac 实测。
 - 回退优先使用保留的旧应用副本和对应数据备份。控制路径遇到身份、权限或回执失效，应停止并重新定位。不要退回重用旧编号、重复投递或采信模型自述。实验代码可按任务提交单独撤回。
 
 ## 控制主线

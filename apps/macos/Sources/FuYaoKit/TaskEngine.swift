@@ -311,7 +311,7 @@ public final class TaskEngine {
     /// 上一次给模型看的画面，用来找出哪里变了。
     @ObservationIgnored var shownFrame: WindowCapture.Frame?
     /// 这一轮里正在量或量过眼力的模型。
-    @ObservationIgnored var measuring: String?
+    @ObservationIgnored var measuring: UUID?
     @ObservationIgnored var onlyAsked = false
     /// 说话时手上还没做完的事。
     @ObservationIgnored var underway = ""
@@ -371,6 +371,7 @@ public final class TaskEngine {
     /// Clear conversational authority when changing scope. Keep a loaded
     /// model warm when moving between a question, a guide and an action.
     public func refreshModel() {
+        ahead.drop()
         if busy || confirmation != nil { stop() }
         conversationFiles = [:]
         talking = false

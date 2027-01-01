@@ -279,10 +279,10 @@ struct ModelDetail: View {
             (status, bad) = (L("无法将密钥存入钥匙串。", "Could not save the key to Keychain."), true)
             return
         }
-        if !key.isEmpty { draft.trusted = false }
         key = ""
         draft.added = true
         store.put(draft)
+        if let now = existing { draft = now }
         store.use(draft.id)
         status = ""
     }

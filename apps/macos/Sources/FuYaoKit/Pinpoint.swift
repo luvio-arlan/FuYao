@@ -145,14 +145,16 @@ extension TaskEngine {
 
     /// 第一次要看画面的时候，顺便量一次这个模型的眼力。只发一张本机画的图，不耽误手上的事。
     func measure(_ p: ModelProfile) {
-        guard p.vision, p.sight == nil, measuring != p.id + p.model else { return }
-        measuring = p.id + p.model
+        let session = models.session
+        guard p.vision, p.sight == nil, models.active?.id == p.id, measuring != session else { return }
         var g = SystemRandomNumberGenerator()
         guard let (image, truth) = Eyesight.chart(&g), let data = Eyes.jpeg(image) else { return }
+        measuring = session
         Task { [weak self] in
-            guard let self, let said = try? await self.sideQuestion("Names: " + truth.keys.sorted().joined(separator: ", "), data, p, chart: true),
-                  let e = Eyesight.grade(said, truth: truth) else { return }
-            self.models.measured(p.id, p.model, e)
+            guard let self, self.models.session == session,
+                  let said = try? await self.sideQuestion("Names: " + truth.keys.sorted().joined(separator: ", "), data, p, chart: true),
+                  self.models.session == session, let e = Eyesight.grade(said, truth: truth) else { return }
+            self.models.measured(session, e)
             self.ledger.log("sight", ["error": e.error, "hits": e.hits])
         }
     }
