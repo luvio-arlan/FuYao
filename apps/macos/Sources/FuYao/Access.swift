@@ -55,8 +55,6 @@ final class AccessGuide {
     private var window: NSPanel?
     private let state = GuideState()
     private var watch: Task<Void, Never>?
-    /// 「一次设置齐」里还没轮到的。
-    private var rest: [Grant] = []
     var number: Int { window?.windowNumber ?? 0 }
 
     static func openPane(_ name: String) { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(name)")!) }
@@ -68,23 +66,6 @@ final class AccessGuide {
                 DispatchQueue.main.async { NotificationCenter.default.post(name: .fuyaoAccessChanged, object: nil) }
             }
         } else { openPane("Privacy_Microphone") }
-    }
-
-    /// 麦克风、操作应用、录屏，一样接一样走完。已经给过的直接跳过，中途关掉就停在那里。
-    func everything() {
-        guard window == nil, rest.isEmpty else { return }
-        Task {
-            if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
-                _ = await AVCaptureDevice.requestAccess(for: .audio)
-                NotificationCenter.default.post(name: .fuyaoAccessChanged, object: nil)
-            }
-            rest = [Grant.control(nil), .screen].filter { !$0.given }
-            if rest.isEmpty {
-                if AVCaptureDevice.authorizationStatus(for: .audio) != .authorized { Self.openPane("Privacy_Microphone") }
-                return
-            }
-            begin(rest.removeFirst())
-        }
     }
 
     func begin(_ g: Grant) {
@@ -111,7 +92,7 @@ final class AccessGuide {
         w.hidesOnDeactivate = false
         w.isReleasedWhenClosed = false
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        w.contentView = PanelHost(rootView: GuideCard(grant: g, state: state, close: { [weak self] in self?.finish(given: false) }))
+        w.contentView = PanelHost(rootView: GuideCard(grant: g, state: state, close: { [weak self] in self?.finish() }))
         window = w
         state.led = false
         place(nil)
@@ -123,7 +104,7 @@ final class AccessGuide {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard let self, !Task.isCancelled else { return }
-                if g.given { return self.finish(given: true) }
+                if g.given { return self.finish() }
                 let f = Self.settingsFrame()
                 guard self.state.led else {
                     if Self.prompting { (asked, quiet) = (true, 0) } else { quiet += 1 }
@@ -140,14 +121,9 @@ final class AccessGuide {
         }
     }
 
-    private func finish(given: Bool = false) {
+    private func finish() {
         close()
         NotificationCenter.default.post(name: .fuyaoAccessChanged, object: nil)
-        if given, let next = rest.first(where: { !$0.given }) {
-            rest = []
-            return begin(next)
-        }
-        rest = []
         onEnd()
     }
 

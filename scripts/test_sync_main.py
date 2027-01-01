@@ -1,11 +1,10 @@
 """Exercise the Mac checkout helper against an isolated, file-only Git remote."""
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
-
+from pathlib import Path
 
 SYNC = Path(__file__).with_name("sync_main.command").resolve()
 GITHUB = "https://github.com/luvio-arlan/FuYao.git"
@@ -21,8 +20,8 @@ class SyncMainTests(unittest.TestCase):
         self.origin = self.home / "source"
         self.local = self.home / "FuYao-main"
         self.clean = self.home / "FuYao-main-clean"
-        self.env = dict(HOME=str(self.home), PATH=os.environ["PATH"],
-                        GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file")
+        self.env = {"HOME": str(self.home), "PATH": os.environ["PATH"],
+                    "GIT_CONFIG_NOSYSTEM": "1", "GIT_ALLOW_PROTOCOL": "file"}
         self.git(self.home, "config", "--global", f"url.{self.origin.as_uri()}.insteadOf", GITHUB)
         self.git(self.home, "config", "--global", "user.email", "fixture@example.invalid")
         self.git(self.home, "config", "--global", "user.name", "Fixture")
@@ -42,7 +41,7 @@ class SyncMainTests(unittest.TestCase):
 
     def sync(self, *args, success=True):
         result = subprocess.run(["/bin/bash", self.script, *args], cwd=self.home, env=self.env,
-                                text=True, capture_output=True, timeout=25)
+                                text=True, capture_output=True, timeout=25, check=False)
         msg = result.stdout + result.stderr
         self.assertEqual(result.returncode == 0, success, msg)
         if success:

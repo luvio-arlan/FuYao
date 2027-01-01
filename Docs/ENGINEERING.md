@@ -15,6 +15,12 @@ bash scripts/cloud.sh test
 
 若另有 Swift 6.2 或更新版本，可用 `./scripts/test_portable_swift.sh`。需将 cargo、protoc 和 swift 放入 PATH。脚本离线构建 Rust，在临时 SwiftPM 包中链接同一静态库，使用实际 C 头文件和生产 Swift 源码。仅编入不依赖 AppKit 的部分。运行前后不替换 Mac 包，不需要桌面权限。全量 Swift 用仓库基线 Swift 6.4.4 做语法复核。
 
+## 首次试用
+
+「设置 → 权限 → 比较三份报价」只处理随包样例。应用内配置了模型也走本机报表路径。正有任务、语音、输入草稿、附件或确认卡时不抢占。通过[样例入口](../apps/macos/Sources/FuYaoKit/Attachments.swift)读取[独立副本](../apps/macos/Sources/FuYaoKit/BundledSample.swift)，不读取访达选择，也不发起模型请求。按需开启操作、画面与麦克风权限。
+
+`FUYAO_NO_CAPTURE=1 python3 -B scripts/panel_check.py` 在开发包中调用与设置页相同的入口。验证保留草稿、无模型、零外发和两次读写均核验成功。Python 独立打开两份输出表，检查按单价、含税到手价的排序与来源行。青禾运费未知，改口后不计名次。面板脚本不代表真人点击或系统授权通过。
+
 ## 同步源码
 
 GitHub 的 `luvio-arlan/FuYao` 主分支是云端和本地共用的源码基准。Mac 需已安装 Git。每次开工或测试前，双击仓库里的 [sync_main.command](../scripts/sync_main.command)，或在仓库根目录运行以下命令。单独下载的脚本默认使用 `~/FuYao-main`，也可以把已有工作区的目录路径作为最后一个参数。

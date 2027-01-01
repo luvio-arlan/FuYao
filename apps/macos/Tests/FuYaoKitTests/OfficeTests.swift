@@ -31,6 +31,60 @@ final class OfficeTests: XCTestCase {
         "Supplier: \(supplier)\nItem,Qty,Unit price excl tax,Tax\nPens,2,USD 10,10%\nShipping: \(shipping)"
     }
 
+    func testLocalExampleUsesOnlyCopiesAndCannotFallThroughToFinderOrModel() async throws {
+        let bundled = root.appending(path: "Samples/en/quotes")
+        try fm.createDirectory(at: bundled, withIntermediateDirectories: true)
+        for name in ["Oak", "Pine", "Lake"] {
+            try quote(name, "2").write(to: bundled.appending(path: "\(name).txt"), atomically: true, encoding: .utf8)
+        }
+        let e = TaskEngine(support: nil)
+        e.selectedFiles = { XCTFail("The example must not query Finder"); return [] }
+        e.models.put(.init(id: "test", name: "Test", dialect: .chat, baseUrl: "https://model.invalid",
+                           model: "synthetic", vision: true, added: true))
+        XCTAssertTrue(e.startSample(.quotes, resources: root, scratch: root))
+        XCTAssertFalse(e.startSample(.quotes, resources: root, scratch: root))
+        try await settle(e)
+        guard case .quotes(let t) = e.result else { return XCTFail(e.notice?.text ?? "No comparison") }
+        XCTAssertEqual(t.lens.sort, .unitPrice)
+        XCTAssertEqual(Set(t.rows.map(\.supplier)), ["Oak", "Pine", "Lake"])
+        XCTAssertEqual(e.egressBytes, 0)
+        XCTAssertEqual(e.route, .local)
+        XCTAssertNil(e.consent)
+        XCTAssertEqual(e.current.map(\.status), [.verified, .verified])
+        let output = try XCTUnwrap(e.delivery)
+        XCTAssertTrue(fm.fileExists(atPath: output.path))
+        XCTAssertEqual(e.materials.count, 3)
+        XCTAssertTrue(e.materials.allSatisfy { $0.url.deletingLastPathComponent() == output.deletingLastPathComponent() })
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: bundled.path).sorted(), ["Lake.txt","Oak.txt","Pine.txt"])
+        XCTAssertFalse(e.startSample(.quotes, resources: root, scratch: root))
+        e.submit("按含税到手价排")
+        try await settle(e)
+        guard case .quotes(let revised) = e.result else { return XCTFail("No revised table") }
+        XCTAssertEqual(revised.lens.sort, .landed)
+        XCTAssertEqual(e.egressBytes, 0)
+        XCTAssertNil(e.consent)
+    }
+
+    func testExampleCannotDisplaceAttachmentsOrResumeAfterCancellation() async throws {
+        let e = TaskEngine(support: nil)
+        let local = try make("mine.txt", "Keep me")
+        e.add([local])
+        XCTAssertFalse(e.startSample(.quotes, resources: root, scratch: root))
+        XCTAssertEqual(e.materials.map(\.url), [local])
+        e.reset()
+        e.selectMode(.ask)
+        XCTAssertFalse(e.startSample(.quotes, resources: root, scratch: root))
+        e.selectMode(.auto)
+        XCTAssertTrue(e.startSample(.quotes, resources: root, scratch: root))
+        e.stop()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(e.materials.isEmpty)
+        XCTAssertTrue(e.steps.isEmpty)
+        XCTAssertEqual(e.egressBytes, 0)
+        XCTAssertNil(e.delivery)
+        XCTAssertEqual(try String(contentsOf: local, encoding: .utf8), "Keep me")
+    }
+
     func testRuntimeTitlesFollowLanguageWithoutTranslatingTheTarget() {
         XCTAssertEqual(TaskEngine.title("click", ["hold":"700"], "保存"), "Press and hold “保存”")
         XCTAssertEqual(TaskEngine.title("scroll", ["direction":"down","amount":"end"],nil),"Scroll to bottom")

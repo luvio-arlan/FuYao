@@ -67,7 +67,7 @@ public final class TaskEngine {
         public init(id: String?, name: String) { (self.id, self.name) = (id, name) }
     }
 
-    public enum Sample: String, Sendable { case quotes, todos }
+    public typealias Sample = BundledSample
 
     public enum Result: Equatable, Sendable {
         case none

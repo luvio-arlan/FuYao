@@ -5,6 +5,9 @@ import SwiftUI
 
 struct AccessPage: View {
     let engine: TaskEngine
+    let panel: PanelState
+    let startSample: () -> Void
+    let models: () -> Void
     @State private var ax = AX.trusted
     @State private var all = AX.everywhere
     @State private var mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -14,24 +17,9 @@ struct AccessPage: View {
     private var complete: Bool { ax && all && mic && screen }
 
     var body: some View {
-        Sheet(title: L("权限", "Permissions")) {
-            if !complete {
-                HStack(spacing: 16) {
-                    let done = [mic, ax && all, screen].filter { $0 }.count
-                    ZStack {
-                        Circle().stroke(Ink.wash, lineWidth: 4)
-                        Circle().trim(from: 0, to: max(0.02, CGFloat(done) / 3)).stroke(Ink.wind, style: .init(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90))
-                        Text(verbatim: "\(done)/3").font(.system(size: 12, weight: .semibold)).monospacedDigit()
-                    }.frame(width: 42, height: 42).animation(.unfurl, value: done).accessibilityLabel(L("已允许 \(done) 项，共 3 项", "\(done) of 3 allowed"))
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(L("一次设置齐", "Set up everything")).font(.fyHeading)
-                        Text(L("一样接一样带你打开，不用自己找", "We walk you through each one in order"))
-                            .font(.system(size: 12.5)).foregroundStyle(Ink.quiet).fixedSize(horizontal: false, vertical: true)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    Button(L("开始", "Start")) { AccessGuide.shared.everything() }.buttonStyle(PillButton(kind: .primary))
-                }
-                .padding(.horizontal, Layout.inset).padding(.vertical, 16)
-                .background(Ink.tint, in: .rect(cornerRadius: Layout.groupRadius))
+        Sheet(title: L("权限", "Permissions"), detail: L("按需要开启。你随时可以在系统设置里收回权限。", "Enable only what you need. You can revoke access in System Settings.")) {
+            if !complete || engine.models.active == nil {
+                firstTask
             }
             Block(inset: 65) {
                 permission("accessibility", L("操作应用", "Control apps"),
@@ -71,6 +59,29 @@ struct AccessPage: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in refresh() }
         .onReceive(NotificationCenter.default.publisher(for: .fuyaoAccessChanged)) { _ in refresh() }
+    }
+
+    private var firstTask: some View {
+        let available = panel.readyForSample && engine.idle && engine.canStartSample
+        return HStack(alignment: .top, spacing: 16) {
+            Bloom(mood: .rest).frame(width: 42, height: 38).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(L("先试试扶摇", "Try FuYao")).font(.fyHeading).accessibilityAddTraits(.isHeader)
+                Text(available ?
+                     L("用自带的三份报价做一张表。全程在本机完成，无需模型或权限。",
+                       "Compare three sample quotes on this Mac. No model or permissions needed.") :
+                     L("回到面板，完成当前任务或保留草稿后再试。", "Finish the current task or save your draft before trying the example."))
+                    .font(.fyRow).foregroundStyle(Ink.quiet).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button(L("比较三份报价", "Compare quotes"), action: startSample)
+                        .buttonStyle(PillButton(kind: .primary)).disabled(!available)
+                    Button(engine.models.active == nil ? L("连接模型", "Connect a model") : L("模型设置", "Models"), action: models)
+                        .buttonStyle(PillButton(kind: .quiet))
+                }.padding(.top, 4)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(Layout.inset)
+        .background(Ink.tint, in: .rect(cornerRadius: Layout.groupRadius))
     }
 
     private func refresh() {

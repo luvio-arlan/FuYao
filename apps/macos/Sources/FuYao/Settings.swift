@@ -6,9 +6,21 @@ import SwiftUI
 final class SettingsWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let engine: TaskEngine
+    private let panel: PanelState
     private let navigation = SettingsRoute()
     var recenter: () -> Void = {}
-    init(_ e: TaskEngine) { engine = e }
+    var showPanel: () -> Void = {}
+    init(_ e: TaskEngine, panel: PanelState) {
+        engine = e
+        self.panel = panel
+    }
+
+    @discardableResult func startSample() -> Bool {
+        guard panel.readyForSample, engine.idle, engine.startSample(.quotes) else { return false }
+        window?.close()
+        showPanel()
+        return true
+    }
 
     var number: Int { window?.windowNumber ?? 0 }
 
@@ -27,7 +39,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             w.delegate = self
             w.center()
             w.setFrameAutosaveName("FuYao.settings")
-            w.contentView = NSHostingView(rootView: SettingsView(engine: engine, recenter: recenter, route: navigation))
+            w.contentView = NSHostingView(rootView: SettingsView(
+                engine: engine, panel: panel, recenter: recenter,
+                startSample: { [weak self] in _ = self?.startSample() }, route: navigation))
             window = w
         }
         updateTitle()
@@ -109,7 +123,9 @@ struct SettingsView: View {
     }
 
     let engine: TaskEngine
+    let panel: PanelState
     let recenter: () -> Void
+    let startSample: () -> Void
     @Bindable var route: SettingsRoute
     @FocusState private var searchFocus: Bool
     @Environment(\.accessibilityReduceMotion) private var still
@@ -153,7 +169,7 @@ struct SettingsView: View {
         case .web: SearchPage(prefs: .shared)
         case .habits: HabitsPage(engine: engine)
         case .shortcuts: ShortcutsPage(prefs: .shared)
-        case .access: AccessPage(engine: engine)
+        case .access: AccessPage(engine: engine, panel: panel, startSample: startSample, models: { route.go(.models) })
         case .privacy: PrivacyPage(engine: engine, store: engine.models, prefs: .shared)
         }
     }

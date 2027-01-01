@@ -86,7 +86,19 @@ enum DevScript {
                 case "approveIfReady": if d.engine.confirmation?.sheet != nil { d.engine.answer(true) }
                 case "decline": d.engine.answer(false)
                 case "undo": d.engine.undo()
-                case "sample": if let sample = TaskEngine.Sample(rawValue: arg) { Samples.use(sample, d.engine) }
+                case "sample": if let sample = TaskEngine.Sample(rawValue: arg) { d.engine.startSample(sample) }
+                case "tryquotes":
+                    print("tryquotes:", d.settings.startSample())
+                    fflush(stdout)
+                case "samplebook":
+                    let env = ProcessInfo.processInfo.environment
+                    guard quiet, env["FUYAO_PANEL_CHECK"] == "1", let dir = env["FUYAO_SUPPORT_DIR"],
+                          d.engine.models.active == nil, d.engine.egressBytes == 0,
+                          d.engine.current.map(\.status) == [.verified, .verified],
+                          case .quotes(let table) = d.engine.result, let url = d.engine.delivery else { continue }
+                    let copy = URL(filePath: dir).appending(path: table.lens.sort.rawValue + ".xlsx")
+                    do { try FileManager.default.copyItem(at: url, to: copy) }
+                    catch { print("samplebook failed to copy"); fflush(stdout) }
                 case "reset": d.engine.reset()
                 case "ledgerview": d.ui.showLedger = arg == "on"
                 case "scene": (d.engine.ledger.scenario, d.engine.ledger.klass) = (String(arg.split(separator: " ")[0]), String(arg.split(separator: " ")[1]))

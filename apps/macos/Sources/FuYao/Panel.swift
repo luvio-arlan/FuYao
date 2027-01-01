@@ -35,6 +35,7 @@ final class PanelState {
     var openSettings: () -> Void = {}
     var openModels: () -> Void = {}
     var attaching = false
+    var readyForSample: Bool { draft.isEmpty && !attaching && !hasDetail && !dropping && filling == nil }
 
     func startFresh() {
         draft = ""
@@ -316,12 +317,12 @@ struct PanelView: View {
                     .buttonStyle(RoundButton(size: 28)).accessibilityLabel(L("添加文件", "Attach files"))
             }.padding(8)
             if let n = engine.notice, n.kind == .attention {
-                NoticeView(engine: engine, notice: n, settings: ui.openModels, grant: ui.grant).padding(12)
+                NoticeView(engine: engine, notice: n, ui: ui).padding(12)
             }
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 if let n = engine.notice {
-                    NoticeView(engine: engine, notice: n, settings: ui.openModels, grant: ui.grant)
+                    NoticeView(engine: engine, notice: n, ui: ui)
                 }
                 if let q = engine.question { QuestionView(engine: engine, question: q) }
                 else if !engine.webResults.isEmpty || engine.answer != nil {
@@ -601,8 +602,7 @@ struct AppIcon: View {
 struct NoticeView: View {
     let engine: TaskEngine
     let notice: TaskEngine.Notice
-    let settings: () -> Void
-    let grant: (Grant) -> Void
+    let ui: PanelState
 
     private var acts: Bool { notice.undo != nil || notice.access != nil || notice.planLimit || notice.needsModel || notice.offersSample != nil }
 
@@ -618,9 +618,12 @@ struct NoticeView: View {
             if acts {
                 HStack(spacing: 8) {
                     if let id = notice.undo { Button(L("撤销这一步", "Undo step")) { engine.undo(id) }.buttonStyle(PillButton(kind: .primary)) }
-                    if let a = notice.access { Button(L("去允许", "Set up access")) { grant(.control(a)) }.buttonStyle(PillButton(kind: .primary)) }
-                    if notice.needsModel { Button(engine.models.active == nil ? L("选一个模型", "Choose a model") : L("模型设置", "Models"), action: settings).buttonStyle(PillButton(kind: .primary)) }
-                    if let s = notice.offersSample { Button(L("试用示例", "Try example")) { Samples.use(s, engine) }.buttonStyle(PillButton(kind: .primary)) }
+                    if let a = notice.access { Button(L("去允许", "Set up access")) { ui.grant(.control(a)) }.buttonStyle(PillButton(kind: .primary)) }
+                    if notice.needsModel { Button(engine.models.active == nil ? L("选一个模型", "Choose a model") : L("模型设置", "Models"), action: ui.openModels).buttonStyle(PillButton(kind: .primary)) }
+                    if let s = notice.offersSample {
+                        Button(L("试用示例", "Try example")) { engine.startSample(s) }
+                            .buttonStyle(PillButton(kind: .primary)).disabled(!engine.canStartSample || !ui.readyForSample)
+                    }
                     if notice.planLimit { PlanUsage().font(.fyLabel) }
                 }
             }
@@ -795,21 +798,5 @@ struct Footer: View {
         if bytes == 0 { parts.append(L("未外发", "Nothing sent")) }
         else { parts.append(L("发出 \(size)", "\(size) sent")) }
         return parts.joined(separator: " · ")
-    }
-}
-
-/// 随应用附带的示例材料，复制到临时位置后使用。
-@MainActor
-enum Samples {
-    static func use(_ s: TaskEngine.Sample, _ engine: TaskEngine) {
-        let folder = AppLanguage.usesEnglish ? "Samples/en" : "Samples"
-        guard let src = Bundle.main.resourceURL?.appending(path: "\(folder)/\(s.rawValue)") else { return }
-        let fm = FileManager.default
-        let dir = fm.temporaryDirectory.appending(path: L("扶摇示例-", "FuYao-") + UUID().uuidString.prefix(6))
-        do { try fm.copyItem(at: src, to: dir) } catch { NSSound.beep(); return }
-        let files = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).sorted { $0.lastPathComponent < $1.lastPathComponent }
-        guard !files.isEmpty, engine.materials.isEmpty, engine.attach(files) else { return }
-        engine.submit(s == .quotes ? L("把这三份供应商报价放到一张表里，按单价排", "Compare the supplier quotes by unit price")
-                                   : L("把这三份会议记录里的待办合到一份新文稿", "Extract action items from the meeting notes"))
     }
 }

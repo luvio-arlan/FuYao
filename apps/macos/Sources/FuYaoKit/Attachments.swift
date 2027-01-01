@@ -50,6 +50,38 @@ extension TaskEngine {
         return importBatch(announce: announce) { urls }
     }
 
+    public var canStartSample: Bool {
+        !busy && !hearing && !speaking && !micActive && interaction == .auto && scopeLock == nil &&
+            !textOnly && materials.isEmpty && consent == nil && confirmation == nil && question == nil &&
+            (idle || notice?.offersSample != nil)
+    }
+
+    @discardableResult public func startSample(_ sample: Sample) -> Bool {
+        guard let resources = Bundle.main.resourceURL else { return false }
+        return startSample(sample, resources: resources, scratch: FileManager.default.temporaryDirectory)
+    }
+
+    func startSample(_ sample: Sample, resources: URL, scratch: URL) -> Bool {
+        guard canStartSample, idle || notice?.offersSample == sample else { return false }
+        let english = AppLanguage.usesEnglish
+        return importBatch(announce: false, sample: sample) {
+            try await Self.prepareSample(sample, english: english, resources: resources, scratch: scratch)
+        }
+    }
+
+    @concurrent nonisolated private static func prepareSample(_ sample: Sample, english: Bool, resources: URL, scratch: URL) async throws -> [URL] {
+        try sample.copyFiles(english: english, resources: resources, scratch: scratch)
+    }
+
+    /// 按钮的含义固定。直接交给本机报表引擎，不走访达、模型或桌面动作。
+    private func runSample(_ sample: Sample) {
+        transcript = sample == .quotes ?
+            L("把这三份供应商报价放到一张表里，按单价排", "Compare the supplier quotes by unit price") :
+            L("把会议记录里的待办合到一份新文稿", "Extract action items from the meeting notes")
+        begin(transcript, source: "keyboard")
+        renderOffice(sample == .quotes ? .quotes(QuoteLens(), []) : .todos(TodoLens()), save: true)
+    }
+
     /// Defer the entire utterance until the Finder batch has been imported.
     /// A second utterance replaces it. Never replay a mixed instruction that
     /// might already have changed something outside the report.
@@ -66,7 +98,7 @@ extension TaskEngine {
         return true
     }
 
-    private func importBatch(announce: Bool, select: @escaping @MainActor () async throws -> [URL]) -> Bool {
+    private func importBatch(announce: Bool, sample: Sample? = nil, select: @escaping @MainActor () async throws -> [URL]) -> Bool {
         guard !busy, confirmation == nil, consent == nil else { return false }
         let batch = AttachmentBatch(current: materials, announce: announce, select: select)
         attachmentBatch = batch
@@ -82,6 +114,8 @@ extension TaskEngine {
                 materials.append(contentsOf: additions)
                 if let request = batch.request {
                     submit(request.text, source: request.source)
+                } else if let sample {
+                    runSample(sample)
                 } else {
                     if batch.announce { describeAttachments(spoken: micLive) }
                 }

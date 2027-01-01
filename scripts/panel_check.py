@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Measure the actual AppKit panel. No desktop capture, mic, models or posted events.
 
 Run ./scripts/package_app.sh --dev first. Needs a Mac GUI session.
@@ -7,6 +6,8 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
+
+from check_office import check_sample
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "build/dev/扶摇开发版.app/Contents/MacOS/FuYao"
@@ -90,6 +91,21 @@ voicepose off
 tell clear
 wait 380
 surface final
+reset
+taskmode auto
+lang chinese
+settings access
+wait 450
+draft 保留草稿
+tryquotes
+input
+draft
+tryquotes
+settle 8
+samplebook
+say 等等，按含税到手价比，运费没写的标出来
+settle 8
+samplebook
 quit
 """
 
@@ -135,6 +151,8 @@ def check(output):
                 and frames["listening"][2] < row[0][2] <= width)
     require("interrupting the reply reveals dictation", frames["en-short"] == frames["zh-short"]
             and frames["en-short"] != frames["speaking"])
+    require("first-run example preserves drafts", "tryquotes: false" in output and "保留草稿" in output)
+    require("first-run example starts once", output.count("tryquotes: true") == 1)
 
 
 def main():
@@ -146,7 +164,13 @@ def main():
         env = dict(os.environ, FUYAO_SCRIPT=str(script), FUYAO_QUIET_UI="1", FUYAO_PANEL_CHECK="1",
                    FUYAO_SUPPORT_DIR=temp)
         result = subprocess.run([str(APP)], cwd=ROOT, env=env, stdout=subprocess.PIPE,
-                                text=True, timeout=45, check=True)
+                                text=True, timeout=65, check=True)
+        for sort in ("unit_price", "landed"):
+            path = Path(temp) / (sort + ".xlsx")
+            if not path.is_file():
+                raise SystemExit(f"Panel regression: missing verified example {sort}")
+            check_sample(path.read_bytes(), sort)
+            print(f"PASS  first-run sample workbook {sort}")
     try:
         check(result.stdout)
     except (KeyError, ValueError) as error:

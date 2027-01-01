@@ -19,7 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hideTicket = 0
     private(set) lazy var status = StatusMenu(engine)
     private var hotKey: EventHotKeyRef?
-    private(set) lazy var settings = SettingsWindow(engine)
+    private(set) lazy var settings = SettingsWindow(engine, panel: ui)
     private var escapes: Any?
     private var movement: Any?
     private var gesture = TakeoverMovement()
@@ -131,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         engine.actuator.onYield = { [panel, ui] in panel.yield(typing: !ui.draft.isEmpty) }
         Prefs.shared.onSummon = { [weak self] in self?.bindHotKey() }
         settings.recenter = { [weak self] in self?.recenter() }
+        settings.showPanel = { [weak self] in self?.summon() }
         ui.openSettings = { [weak self] in self?.openSettings() }
         ui.openModels = { [weak self] in self?.settings.show(.models) }
         Prefs.shared.onLanguage = { [weak self] in
@@ -171,7 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--permissions") {
             settings.show(.access)
         } else if !AX.trusted, AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined, !Prefs.store.bool(forKey: "welcomed") {
-            // 第一次打开：先把三样权限一起办齐，之后就不再打断。
+            // 第一次可直接试用随包示例，权限按需开启。
             Prefs.store.set(true, forKey: "welcomed")
             settings.show(.access)
         } else {

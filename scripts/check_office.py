@@ -1,12 +1,11 @@
-#!/usr/bin/env python3
 """Reopen exported Office archives. Optionally force a fresh LibreOffice calculation."""
 import argparse
+import subprocess
+import xml.etree.ElementTree as ET
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import subprocess
-import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 from model_probe import Agent, library
@@ -31,6 +30,26 @@ def generate(agent, operation, source, lens):
 
 def text(element, prefix=S):
     return [t.text or "" for t in element.iter(prefix + "t")]
+
+
+def check_sample(data, sort):
+    """Verify cells exported by the app, independently of its task status."""
+    with ZipFile(BytesIO(data)) as book:
+        main = ET.fromstring(book.read(SHEET))
+        refs = text(ET.fromstring(book.read("xl/worksheets/sheet2.xml")))
+    cells = {c.get("r"): next(iter(text(c)), c.findtext(S + "v")) for c in main.iter(S + "c")}
+    expected = {
+        "unit_price": ["青禾纸业", "远达文具贸易商行", "晨光办公用品有限公司"],
+        "landed": ["远达文具贸易商行", "晨光办公用品有限公司", "青禾纸业"],
+    }
+    if [cells.get(f"B{i}") for i in range(2, 5)] != expected[sort]:
+        raise ValueError(f"wrong supplier order for {sort}")
+    if sort == "landed" and [cells.get(c) for c in ("K2", "K3", "J4", "K4", "A4")] != [
+            "5448.40", "6241.30", "待确认", "待确认", "待确认"]:
+        raise ValueError("incorrect total or missing shipping treated as known")
+    for name in ("quote_a_chenguang", "quote_b_yuanda", "quote_c_qinghe"):
+        if f"{name}.txt 第 8 行" not in refs:
+            raise ValueError("missing source in sample comparison")
 
 
 def check_book(agent, name, lines, values):
@@ -131,6 +150,12 @@ def main():
             books[name] = check_book(agent, name, lines, values)
         doc = check_doc(agent)
         print("Reopened 3 XLSX and 1 DOCX. Amounts, source rows, formulas and English labels verified.")
+        folder = Path(__file__).resolve().parents[1] / "fixtures/scenarios/scene3_quote_compare/material"
+        inputs = [{"name": f.name, "text": f.read_text(encoding="utf-8")} for f in sorted(folder.glob("*.txt"))]
+        for sort in ("unit_price", "landed"):
+            reply = agent.skill("quotes", materials=inputs, lens={"sort": sort}, language="zh", export=True)
+            check_sample(bytes.fromhex(reply["file"]), sort)
+        print("Verified both sample rankings and missing shipping in two reopened workbooks.")
     finally:
         agent.close()
     if args.output:
