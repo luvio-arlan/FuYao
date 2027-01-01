@@ -62,6 +62,20 @@ public final class Rehearsal: NSObject, NSTableViewDataSource {
 
     public func close() { ticker?.invalidate(); window.close() }
 
+    /// Change only the background churn, preserving the same AX nodes and layout.
+    public func freezeClock() {
+        ticker?.invalidate()
+        clock.stringValue = "\(Int(Date().timeIntervalSince1970 * 50))"
+    }
+
+    public var clockRunning: Bool { ticker?.isValid == true }
+
+    /// Independent of the agent's action ledger and completion message.
+    public func hasDraft(_ title: String) -> Bool {
+        heading.stringValue == title && status.stringValue == "已存：\(title)"
+            && body.string.isEmpty && secret.stringValue.isEmpty
+    }
+
     @objc private func save() { status.stringValue = "已存：\(heading.stringValue)" }
     @objc private func send() { sent += 1; status.stringValue = "已发送" }
     @objc private func nothing() {}

@@ -19,7 +19,18 @@ rust() {
   FUYAO_TEST_PROFILE=debug python3 "$ROOT/scripts/test_agent_episodes.py"
   python3 "$ROOT/scripts/check_office.py" --debug
 }
-bench() { cd "$ROOT"; python3 fixtures/bench.py check; python3 scripts/test_score.py; python3 scripts/test_local_voice.py; python3 scripts/test_model_scenarios.py; python3 scripts/third_party.py; python3 fixtures/bench.py selftest; }
+bench() {
+  cd "$ROOT"
+  python3 fixtures/bench.py check
+  python3 scripts/test_score.py
+  python3 scripts/test_local_voice.py
+  python3 scripts/test_model_scenarios.py
+  python3 scripts/test_probe_phrasing.py
+  python3 scripts/test_probe_loop.py
+  python3 scripts/test_summarize_loop.py
+  python3 scripts/third_party.py
+  python3 fixtures/bench.py selftest
+}
 brand() { cd "$ROOT"; local a b; a="$(cat Brand/FuYao-*.svg apps/macos/Sources/FuYao/Petal.swift | shasum)"; python3 scripts/brand.py; b="$(cat Brand/FuYao-*.svg apps/macos/Sources/FuYao/Petal.swift | shasum)"; [[ "$a" == "$b" ]]; }
 mac() { "$ROOT/scripts/build_rust.sh" release; cd "$ROOT/apps/macos"; swift test; }
 

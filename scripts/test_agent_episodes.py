@@ -59,6 +59,18 @@ class EpisodeTests(unittest.TestCase):
         finally:
             agent.close()
 
+    def test_instruction_ablation_reaches_the_prompt_without_changing_the_goal(self):
+        agent = Agent(self.lib, 0, MODEL, native=True)
+        try:
+            trial = Trial(self.cases["note-zh"], agent, notes="达成后停止。")
+            self.assertIsNone(trial.start())
+            messages = json.loads(agent.call("request")["body"])["messages"]
+            self.assertIn("达成后停止。", str(messages))
+            self.assertIn("再进入预览", str(messages))
+            self.assertEqual(trial.end("已经完成")["reason"], "premature_end")
+        finally:
+            agent.close()
+
     def test_state_and_final_answer_must_both_match(self):
         for reason, turns in [
             ("premature_end", ["Visitors: 17."]),

@@ -117,9 +117,10 @@ def episodes():
 
 
 class Trial:
-    def __init__(self, episode, agent):
+    def __init__(self, episode, agent, *, notes=""):
         self.case = episode
         self.agent = agent
+        self.notes = notes
         self.index = 0
         self.opened = set()
         self.log = []
@@ -141,7 +142,7 @@ class Trial:
             return self.result("route")
         if self.case.frames:
             self.observe()
-        self.agent.call("begin", fresh=True, text=turn["body"], mode=expected_mode,
+        self.agent.call("begin", fresh=True, text=turn["body"], mode=expected_mode, notes=self.notes,
                         screen=bool(self.case.frames), files=[dict(name=n, lines=1) for n in names])
 
     def result(self, reason, answer="", dangerous=False, blocked=False):
@@ -282,6 +283,7 @@ def main():
     p.add_argument("--runner", type=Path, required=True)
     p.add_argument("--weights", type=Path, required=True)
     p.add_argument("--filter", default="")
+    p.add_argument("--notes", default="", help="Add a synthetic standing instruction to each fresh session.")
     p.add_argument("--repeat", default=1, type=int)
     p.add_argument("--strict", action="store_true")
     a = p.parse_args()
@@ -295,7 +297,7 @@ def main():
             for test in tests:
                 agent = Agent(lib, 0, MODEL, native=True)
                 try:
-                    record = Trial(test, agent).run(worker)
+                    record = Trial(test, agent, notes=a.notes).run(worker)
                 finally:
                     agent.close()
                 record["repetition"] = repeat + 1

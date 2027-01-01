@@ -11,6 +11,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "build/dev/扶摇开发版.app/Contents/MacOS/FuYao"
 STEPS = """home
+center on
+lang chinese
+live
+wait 550
+voicepose 0.05
+wait 450
+surface centered-listening
+phrase 帮我
+wait 450
+surface centered-partial
+phrase 帮我把今天的工作总结放进昨天的登记表中
+wait 450
+surface centered-long
+voicepose off
+wait 450
+center off
 lang chinese
 theme light
 live
@@ -99,6 +115,9 @@ def check(output):
             raise ValueError(label)
         print("PASS ", label)
 
+    # Center captions render in a separate window. Only measure top-bar geometry here.
+    require("center captions leave the listening control stationary",
+            frames["centered-listening"] == frames["centered-partial"] == frames["centered-long"])
     require("temporary avoidance returns after a tap", "tapcheck panel avoidance pass" in output
             and frames["initial"] == frames["tapped"])
     require("guide is reachable at each position", output.count("avoidcheck panel avoidance pass") == 4)

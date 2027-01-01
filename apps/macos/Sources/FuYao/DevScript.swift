@@ -133,10 +133,16 @@ enum DevScript {
                 case "allow": d.engine.reply(arg == "always" ? .always : arg == "words" ? .wordsOnly : .once)
                 case "rehearse":
                     let r = Rehearsal()
+                    if arg == "steady" { r.freezeClock() }
                     r.take(d.engine)
                     // 练习窗口就在扶摇自己进程里，高亮圈会被当成它多出来的窗口。
                     if arg == "noring" { d.engine.actuator.onCue = nil }
                     rehearsal = r
+                case "draftcheck":
+                    if let r = rehearsal {
+                        print("draftcheck saved=\(r.hasDraft(arg)) sent=\(r.sent) ticking=\(r.clockRunning)")
+                        fflush(stdout)
+                    }
                 case "boardshot": Self.shoot(rehearsal?.window.windowNumber ?? 0, arg)
                 case "settings": d.settings.show(.init(rawValue: arg) ?? .general)
                 case "setw":
