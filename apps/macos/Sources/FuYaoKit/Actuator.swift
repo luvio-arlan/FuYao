@@ -27,6 +27,7 @@ public final class Actuator {
     var started = Set<String>()
     /// Exact post-images prevent Undo from overwriting the user's subsequent work.
     private var written: [String: String] = [:]
+    func verifiedText(for action: String) -> String? { written[action] }
     private var files: [String: String] = [:]
     var fileEffects: [String: FileEffects] = [:]
     var originals: [String: String] = [:]

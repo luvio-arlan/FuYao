@@ -24,8 +24,8 @@ let package = Package(name: "Portable", targets: [
 ])
 EOF
 cp -R Sources/CoreFFI "$dir/Sources/"
-cp Sources/FuYaoKit/{Brain,ClickEffect,Motion,TargetWait,UserTakeover,PlatformDelivery,ObservationFrame,SceneSample,CheckedEdits,CompletionGoal,FormPlan,FormTransaction,Language,Skills,Interaction,RustCore,Ledger,LedgerStorage}.swift "$dir/Sources/FuYaoKit/"
-cp Tests/FuYaoKitTests/{ClickEffectTests,PointerMotionTests,TargetWaitTests,TakeoverTests,DeliveryTests,ControlBridgeTests,SceneSampleTests,CheckedEditsTests,CompletionGoalTests,FormTransactionTests,LedgerTests,FormPlanTests}.swift "$dir/Tests/FuYaoKitTests/"
+cp Sources/FuYaoKit/{Brain,ShortPlan,ClickEffect,Motion,TargetWait,UserTakeover,PlatformDelivery,ObservationFrame,SceneSample,CheckedEdits,CompletionGoal,FormPlan,FormTransaction,Language,Skills,Interaction,RustCore,Ledger,LedgerStorage}.swift "$dir/Sources/FuYaoKit/"
+cp Tests/FuYaoKitTests/{ShortPlanTests,ClickEffectTests,PointerMotionTests,TargetWaitTests,TakeoverTests,DeliveryTests,ControlBridgeTests,SceneSampleTests,CheckedEditsTests,CompletionGoalTests,FormTransactionTests,LedgerTests,FormPlanTests}.swift "$dir/Tests/FuYaoKitTests/"
 # The portable target has no ApplicationServices. Provide only the error
 # case used by CheckedEdits. Never substitute a working AX operation.
 echo 'enum AX { enum Failure: Error { case changed } }' > "$dir/Sources/FuYaoKit/AXFailure.swift"

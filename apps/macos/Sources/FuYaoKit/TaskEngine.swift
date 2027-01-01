@@ -23,6 +23,8 @@ public final class TaskEngine {
         public internal(set) var blockedClick = false
         /// 动手前界面变了，这一步没有发生。重看一眼可以再来。
         var slipped: Slip?
+        /// Local proof for the very next plan transition. Never published.
+        var verifiedSample: SceneSample?
         enum Slip: Error, Sendable { case changed, covered }
         /// 点开、滚动这类做重了也不要紧的动作。没看到变化时可以接着看、接着做。
         var light = false
@@ -1730,10 +1732,13 @@ public final class TaskEngine {
                     "actionId": d.actionId, "kind": "value_readback", "observed": observed,
                     "violated": false, "ts": UInt64(Ledger.now),
                 ] as [String: Any]
-                if send(event), let verifiedTarget, steps.last?.id == d.actionId,
-                   steps.last?.status == .verified, !acting,
-                   verifiedTarget.scope.accepts(task:taskId,revision:rev,stops:stops) {
-                    recentTarget = verifiedTarget
+                if send(event), let sample, steps.last?.id == d.actionId,
+                   steps.last?.status == .verified, !acting, let permit = d.permit,
+                   permit.taskId == taskId, permit.instrRev == rev {
+                    edit(d.actionId) { $0.verifiedSample = sample }
+                    if let verifiedTarget, verifiedTarget.scope.accepts(task:taskId,revision:rev,stops:stops) {
+                        recentTarget = verifiedTarget
+                    }
                 }
                 return
             }

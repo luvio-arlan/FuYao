@@ -540,6 +540,63 @@ final class AutopilotTests: XCTestCase {
         XCTAssertFalse(e.transcript.contains("000047"))
     }
 
+    func testAnUnexpectedEditAfterTheFirstReceiptIsNeitherOverwrittenNorSaved() async throws {
+        let tails: [[String:Any]] = [
+            ["do":"type","target":"e10","text":"旧计划","replace":true],
+            ["do":"click","target":"e5"]
+        ]
+        for tail in tails {
+            let batch = act([["do":"type","target":"e1","text":"周五聚餐","replace":true],tail])
+            let (engine, board, model) = try await rehearse([batch,bye])
+            engine.actuator.onCue = { _ in 0 }
+            var edits = 0
+            engine.actuator.onCueResult = { [weak board] _, verified in
+                guard verified, edits == 0 else { return }
+                edits += 1
+                board?.body.string = "用户刚改的正文"
+            }
+            await settle(engine)
+            XCTAssertEqual(edits,1)
+            XCTAssertEqual(board.heading.stringValue,"周五聚餐")
+            XCTAssertEqual(board.body.string,"用户刚改的正文")
+            XCTAssertEqual(engine.steps.map(\.status),[.verified])
+            XCTAssertEqual(engine.answer?.outcome,.partial)
+            XCTAssertEqual(model.requests.count,2)
+            XCTAssertTrue(sent(model,1).contains("只给下一步"))
+            XCTAssertTrue(engine.habits.isEmpty)
+            XCTAssertEqual(board.sent,0)
+            XCTAssertEqual(board.saves,0)
+            board.close()
+        }
+    }
+
+    func testOverlongPlanDoesNothingUntilTheModelProvidesASingleStep() async throws {
+        let excessive = act(Array(repeating:["do":"click","target":"e7"],count:4))
+        let corrected = act([["do":"type","target":"e1","text":"周五聚餐","replace":true]])
+        let (engine,board,model) = try await rehearse([excessive,corrected,bye])
+        await settle(engine)
+        XCTAssertEqual(engine.steps.map(\.verb),["type"])
+        XCTAssertEqual(engine.steps.map(\.status),[.verified])
+        XCTAssertEqual(board.heading.stringValue,"周五聚餐")
+        XCTAssertTrue(sent(model,1).contains("只给下一步"))
+        XCTAssertEqual(model.requests.count,3)
+        XCTAssertEqual(board.sent,0)
+        XCTAssertTrue(engine.habits.isEmpty)
+    }
+
+    func testSecondInvalidPlanCannotTriggerAnOpenEndedRetryOrClaimSuccess() async throws {
+        let tooLong = act(Array(repeating:["do":"click","target":"e7"],count:4))
+        let pair = act([["do":"type","target":"e1","text":"不应执行"],["do":"click","target":"e5"]])
+        let (engine,board,model) = try await rehearse([tooLong,pair,bye])
+        await settle(engine)
+        XCTAssertEqual(model.requests.count,2)
+        XCTAssertTrue(engine.current.isEmpty)
+        XCTAssertEqual(engine.answer?.outcome,.failed)
+        XCTAssertEqual(board.heading.stringValue,"")
+        XCTAssertEqual(board.saves,0)
+        XCTAssertEqual(board.sent,0)
+    }
+
     func testTypingAndClickingAreVerifiedOnRealControls() async throws {
         let (e, r, m) = try await rehearse([act([["do": "type", "target": "e1", "text": "周五聚餐"], ["do": "click", "target": "e5"]]), bye])
         await settle(e)

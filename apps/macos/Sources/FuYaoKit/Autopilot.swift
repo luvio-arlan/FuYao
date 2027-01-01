@@ -234,6 +234,7 @@ extension TaskEngine {
         var lookups = Set<String>()
         var point: String?
         var completed = 0
+        var retry: ShortPlan.Issue?
         /// 以前做成过的类似的事。
         var hint = ""
         /// 离开上文也成立：是第一句，或者从打开应用、打开网址重新开始。
@@ -320,7 +321,7 @@ extension TaskEngine {
             default: break
             }
             if !first.isEmpty || shownFrame != nil { measure(p) }
-            let turn = try await ask(p, holdText: record.goal.kind != .answer || !record.failures.isEmpty, owner: record.scope)
+            let turn = try await ask(p, holdText: record.goal.kind != .answer || !record.failures.isEmpty || record.retry != nil, owner: record.scope)
             try requireResolvedEffects()
             // 问着问着发现该看屏幕或者该动手：换成能操作的那一种，用用户的原话重新来。
             if interaction == .ask, !mute, turn.calls.contains(where: { $0["name"] as? String == "use_mac" }) {
@@ -353,11 +354,19 @@ extension TaskEngine {
             phase = .working
             var items: [[String: Any]] = [], images: [String] = []
             var progressed = false, refresh = false, over = false
+            let rejection = interaction == .auto && !mute
+                ? ShortPlan.issue(turn.calls,single:record.retry != nil) : nil
+            var replan = rejection
             for c in turn.calls {
                 try Task.checkCancellation()
                 guard record.scope.accepts(task: taskId, revision: rev, stops: stops) else { throw CancellationError() }
                 let id = c["id"] as? String ?? "", name = c["name"] as? String ?? ""
                 func say(_ text: String, error: Bool = false) { items.append(["id": id, "text": text, "error": error]) }
+                if let rejection {
+                    say(rejection.request,error:true)
+                    refresh = true
+                    continue
+                }
                 if over { say(L("已经结束，忽略这一步。", "The task has ended. This step was ignored."), error: true); continue }
                 guard let input = c["input"] as? [String: Any] else {
                     let reason = c["why"] as? String ?? L("参数不对，没有执行", "Invalid parameters. No action taken.")
@@ -379,9 +388,12 @@ extension TaskEngine {
                     record.failures.append(L("仅发送文字，未执行操作。", "Text only. No action taken."))
                     say(L("仅回答用户的问题，不能操作窗口或文件。", "Only answer the question. No window or file actions are allowed."), error: true)
                 case "act":
+                    let entered = steps.count
                     let r = try await act(input["steps"] as? [[String: Any]] ?? [], &record)
                     say(r.text, error: !r.ok)
-                    if !r.ok { record.failures.append(r.text) }
+                    if let reason = r.replan { replan = reason }
+                    else if !r.ok { record.failures.append(r.text) }
+                    else if r.any, steps.dropFirst(entered).contains(where: { $0.status == .verified && $0.turn == self.turn }) { record.retry = nil }
                     if r.any { record.completed += 1 }
                     if interaction == .guide, r.ok, let hint = record.point {
                         // A pin is the answer. A second pin would compete with
@@ -470,6 +482,16 @@ extension TaskEngine {
                 try requireResolvedEffects()
             }
             try Task.checkCancellation()
+            if let replan {
+                ledger.trace("plan_interrupted", ["reason":replan.rawValue])
+                record.clean = false
+                if record.retry != nil {
+                    // Never turn a second invalid proposal into an open-ended retry loop.
+                    try await close([:],p,record)
+                    return
+                }
+                record.retry = replan
+            }
             let shows = refresh && sees && !over
             if shows {
                 try await look(settle: true)
@@ -519,7 +541,7 @@ extension TaskEngine {
         guard record.scope.accepts(task: taskId, revision: rev, stops: stops) else { throw CancellationError() }
         let said = Answer.Outcome(rawValue: input["outcome"] as? String ?? "") ?? .done
         let blocked = current.filter { [.failed, .review, .stopped, .running, .waiting].contains($0.status) }
-        let loose = max(blocked.count, record.failures.count)
+        let loose = max(blocked.count, record.failures.count, record.retry == nil ? 0 : 1)
         let some = record.completed > 0 || current.contains { [.verified, .review].contains($0.status) }
         if record.goal.kind != .answer {
             var readback = CompletionGoal.Readback()
@@ -550,6 +572,8 @@ extension TaskEngine {
             outcome = some ? .partial : .failed
             if let step = blocked.first {
                 text = step.note.isEmpty ? L("「\(step.title)」做了，但没看到结果。", "Couldn’t verify “\(step.title)”.") : L("\(step.title)「\(step.note)」", "\(step.title) — \(step.note)")
+            } else if record.retry != nil {
+                text = L("后续步骤需要重新确认，已停下。", "The remaining steps need another check. I stopped here.")
             } else {
                 text = String((record.failures.first ?? L("有一步没有做完。", "Some steps are incomplete.")).prefix(220))
             }
@@ -913,13 +937,83 @@ extension TaskEngine {
 
     // MARK: 做
 
-    private func act(_ steps: [[String: Any]], _ record: inout Record) async throws -> (text: String, ok: Bool, any: Bool) {
-        guard !steps.isEmpty else { return (L("没有给出步骤", "No steps supplied"), false, false) }
+    /// Only an observed edit, focus or indexed row selection explains a
+    /// transition. Menus, navigation, coordinates and asynchronous effects
+    /// must return the new window to the planner instead of guessing.
+    private func continuation(_ step: [String: Any], after previous: Bound,
+                              scope: CompletionScope) async throws -> (Done, Bound?) {
+        try requireResolvedEffects(forNewAction:true)
+        guard let proof = current.last, proof.status == .verified, proof.verb == previous.verb,
+              let sample = proof.verifiedSample, let source = seenShot,
+              let from = previous.raw, source.elements.indices.contains(from),
+              ["type","click"].contains(step["do"] as? String), step["target"] is String,
+              step["at"] == nil, step["to"] == nil else { throw ShortPlan.Issue.dependency }
+        let change: PlanTransition.Change
+        switch previous.verb {
+        case "type":
+            guard let value = actuator.verifiedText(for:proof.id)
+                    ?? (previous.params["replace"] == "true" ? previous.params["text"] : nil)
+            else { throw ShortPlan.Issue.dependency }
+            change = .value(value)
+        case "click" where previous.params.isEmpty:
+            if source.elements[from].edit { change = .focus }
+            else if source.indexedRows[from] != nil { change = .row }
+            else { throw ShortPlan.Issue.dependency }
+        default: throw ShortPlan.Issue.dependency
+        }
+
+        try await look(settle:false)
+        try Task.checkCancellation()
+        guard scope.accepts(task:taskId,revision:rev,stops:stops),
+              current.last?.id == proof.id, current.last?.status == .verified, !acting,
+              deliveryGate.monitor() != nil else { throw CancellationError() }
+        guard let live = seenShot, let app = actuator.workingApp, let window = Actuator.Window(app),
+              window.matches(source), window.matches(live), let liveSample = live.sample, LiveScene.current(liveSample),
+              source.refs.count == source.elements.count, source.refs.count == live.refs.count,
+              source.fragments == live.fragments, source.indexedRows == live.indexedRows,
+              source.captions == live.captions, source.linkedLabels == live.linkedLabels,
+              source.refs.indices.allSatisfy({ CFEqual(source.refs[$0],live.refs[$0]) }),
+              let bound = try? bind(step), let next = bound.raw, live.refs.indices.contains(next),
+              bound.verb == "type" || bound.verb == "click" && bound.params.isEmpty
+        else { throw ShortPlan.Issue.changed }
+        func reading(_ shot: Scan.Shot, _ index: Int) -> TargetWait.Reading {
+            .init(sample:shot.sample,nodes:shot.elements,frames:shot.frames,target:index,partial:shot.partial)
+        }
+        var passiveIDs = Set<String>()
+        if let adapter = actuator.formAdapter, adapter.app == app, let wait = adapter.wait,
+           adapter.read(window)?.usable == true { passiveIDs = wait.passiveIDs }
+        let transition = PlanTransition(source:reading(source,from),receipt:sample,change:change,passiveIDs:passiveIDs)
+        guard transition.accepts(reading(live,next),now:UInt64(Ledger.now)),
+              live.displayFrame(from).isUsable, live.displayFrame(next).isUsable,
+              !AX.protected(live.refs[from]), !AX.protected(live.refs[next]) else { throw ShortPlan.Issue.changed }
+        if case .row = change, AX.attr(live.refs[from],kAXSelectedAttribute) as Bool? != true {
+            throw ShortPlan.Issue.changed
+        }
+        // Never retry this step under a newly refreshed basis. Any drift
+        // requires another model response with a new single-step decision.
+        do { return (try await run(bound),bound) }
+        catch let f as AX.Failure where f.passing { throw ShortPlan.Issue.changed }
+    }
+
+    private func act(_ steps: [[String: Any]], _ record: inout Record) async throws -> (text: String, ok: Bool, any: Bool, replan: ShortPlan.Issue?) {
+        guard !steps.isEmpty else { return (L("没有给出步骤", "No steps supplied"), false, false, nil) }
+        let overlay = steps.allSatisfy { ["draw","erase"].contains($0["do"] as? String) }
+        var previous: Bound?
         var lines: [String] = [], ok = true, any = false
         for (i, s) in steps.enumerated() {
             try Task.checkCancellation()
             guard record.scope.accepts(task: taskId, revision: rev, stops: stops) else { throw CancellationError() }
-            let (r, b) = try await next(s, i)
+            let r: Done, b: Bound?
+            if i > 0 && interaction == .auto && !overlay {
+                do {
+                    guard let previous else { throw ShortPlan.Issue.dependency }
+                    (r,b) = try await continuation(s,after:previous,scope:record.scope)
+                } catch let reason as ShortPlan.Issue {
+                    lines.append(reason.request)
+                    return (lines.joined(separator:"\n"),false,any,reason)
+                }
+            } else { (r,b) = try await next(s,i) }
+            previous = b
             lines.append(L("\(i + 1). \(r.title)：\(r.text)", "\(i + 1). \(r.title) — \(r.text)"))
             if r.ok {
                 if b?.verb != "wait" { any = true }
@@ -939,7 +1033,7 @@ extension TaskEngine {
                 break
             }
         }
-        return (lines.joined(separator: "\n"), ok, any)
+        return (lines.joined(separator: "\n"), ok, any, nil)
     }
 
     func proposedFields(_ calls: [[String: Any]]) throws -> [FieldProposal] {

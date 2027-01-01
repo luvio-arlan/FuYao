@@ -250,6 +250,33 @@ fn a_partial_step_can_wake_the_ui_but_cannot_authorize_input() {
     );
 }
 
+#[test]
+fn short_auto_plans_keep_the_separate_guarded_form_budget() {
+    let mut b = Bot::new(Dialect::Chat, "http://localhost:11434/v1");
+    for (mode, max) in [("auto", 48), ("form", 24)] {
+        b.go(json!({"op":"begin","mode":mode,"text":"填写标题","fresh":true}));
+        let envelope = b.body();
+        let act = envelope["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["function"]["name"] == "act")
+            .unwrap();
+        let steps = &act["function"]["parameters"]["properties"]["steps"];
+        assert_eq!(steps["minItems"], 1);
+        assert_eq!(steps["maxItems"], max);
+        if mode == "auto" {
+            assert!(
+                act["function"]["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains("最多三步")
+            );
+        }
+        b.go(json!({"op":"abort"}));
+    }
+}
+
 fn mail_window(n: usize) -> Value {
     let mut e =
         vec![json!({"role": "AXWindow", "label": "收件箱", "enabled": true, "shown": true})];

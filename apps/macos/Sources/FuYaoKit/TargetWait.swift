@@ -69,7 +69,7 @@ struct TargetWait: Sendable {
             && new.focusEpoch == old.focusEpoch && new.maskRev == old.maskRev
     }
 
-    private static func equal(_ a: SceneNode, _ b: SceneNode) -> Bool {
+    static func equal(_ a: SceneNode, _ b: SceneNode) -> Bool {
         a == b && a.value.utf8.elementsEqual(b.value.utf8) && a.label.utf8.elementsEqual(b.label.utf8)
             && a.ident.utf8.elementsEqual(b.ident.utf8)
     }
@@ -85,7 +85,7 @@ struct TargetWait: Sendable {
         return x < y && y < z || x > y && y > z
     }
 
-    private static func counter(_ text: String) -> UInt64? {
+    static func counter(_ text: String) -> UInt64? {
         guard (1...18).contains(text.utf8.count), text.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
         return UInt64(text)
     }
