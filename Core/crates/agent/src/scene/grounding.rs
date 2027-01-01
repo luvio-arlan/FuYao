@@ -337,8 +337,13 @@ impl Scene {
         let goal = goal.to_lowercase();
         let label = label_key(&n.label);
         if action == "click"
+            && !n.edit
             && fuyacontrol::draft::requested(&goal)
             && !fuyacontrol::draft::label(&fuyacontrol::key(&label))
+            && (label == "post"
+                || fuyacontrol::draft::RIVALS
+                    .iter()
+                    .any(|w| mentions(&label, w)))
         {
             return Some(question("unavailable", &[]));
         }

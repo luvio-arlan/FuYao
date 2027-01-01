@@ -476,23 +476,40 @@ public final class Actuator {
 
     private static func sameFocus(_ e: AXUIElement, _ pid: pid_t) -> Bool {
         guard let current = AX.focused(pid) else { return false }
-        return CFEqual(current, e)
+        if CFEqual(current, e) { return true }
+        // 自绘的框，光标落在它里面另一层真正的输入框上。位置套着，就是同一处。
+        guard let role: String = AX.attr(current, kAXRoleAttribute), Scan.editable.contains(role),
+              let mine: String = AX.attr(e, kAXRoleAttribute), Scan.editable.contains(mine),
+              let inner = AX.frame(current), let outer = AX.frame(e), inner.isUsable else { return false }
+        return outer.insetBy(dx: -4, dy: -4).contains(inner) && inner.width > outer.width * 0.5
     }
 
     /// WebKit may report success when setting an unfocused field yet send
     /// the DOM input event to the previous editor. Use the same focus barrier
     /// for edits and restoration, including an empty string. Focusing can run
     /// page handlers, so revalidate identity, security and value afterwards.
-    private func focusField(_ e: AXUIElement, in window: Window, valid: () -> Bool) async throws {
+    /// 自绘的输入框常常收下了「聚焦」却没有反应，那就真的点进去。
+    private func focusField(_ e: AXUIElement, in window: Window, tapping binding: Binding? = nil, valid: () -> Bool) async throws {
         func focused() -> Bool {
             Self.sameFocus(e, window.pid) || AX.attr(e, kAXFocusedAttribute) as Bool? == true
         }
         guard !focused() else { return }
         try Task.checkCancellation()
         let result = AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        guard result == .success || result == .cannotComplete else { throw AX.Failure.refused }
+        guard binding != nil || result == .success || result == .cannotComplete else { throw AX.Failure.refused }
         for _ in 0..<8 where !focused() {
             try await Task.sleep(for: .milliseconds(12))
+        }
+        if !focused(), let binding {
+            guard try await front(e, window.pid), valid(), !AX.protected(e) else { throw AX.Failure.changed }
+            try Task.checkCancellation()
+            guard let point = binding.mousePoint() else { throw AX.Failure.unverifiedPoint }
+            guard Keys.click(point, pid: window.pid) else { throw AX.Failure.refused }
+            for _ in 0..<25 where !focused() {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            // 点之前刚核对过这一点就是它。应用说不出光标在哪，也不算错；写完还要读回核对。
+            if !focused(), AX.focused(window.pid) == nil, valid(), !AX.protected(e) { return }
         }
         guard focused(), valid(), !AX.protected(e) else { throw AX.Failure.changed }
     }
@@ -510,7 +527,7 @@ public final class Actuator {
               binding.initialValue == old,
               into != nil || Self.sameFocus(e, pid) else { throw AX.Failure.changed }
         if into != nil {
-            try await focusField(e, in: window) { binding.current() }
+            try await focusField(e, in: window, tapping: binding) { binding.current() }
         }
         try Task.checkCancellation()
         let wanted = replace ? text : Self.inserted(text, into: old, at: e)
@@ -526,6 +543,14 @@ public final class Actuator {
         }
         guard AX.attr(e, kAXValueAttribute) as String? == old else { return Outcome(undoKind: "restore_text", way: "ax?") }
         try Task.checkCancellation()
+        // 有的自绘输入框不理会「在光标处插入」，只认整栏写入。写完应该是什么样说得清，才这样写。
+        if !replace, let wanted, binding.current(), AXUIElementSetAttributeValue(e, kAXValueAttribute as CFString, wanted as CFString) == .success {
+            for _ in 0..<8 {
+                if wrote(d) { return Outcome(undoKind: "restore_text", way: "ax-whole") }
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            guard AX.attr(e, kAXValueAttribute) as String? == old else { return Outcome(undoKind: "restore_text", way: "ax?") }
+        }
         guard binding.current(), Self.sameFocus(e, pid), !AX.protected(e),
               onYield?() ?? true, binding.current(), Self.sameFocus(e, pid) else { throw AX.Failure.changed }
         if replace {

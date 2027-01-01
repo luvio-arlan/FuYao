@@ -38,6 +38,39 @@ final class RevealTests: XCTestCase {
         XCTAssertEqual([s.elements.count, s.refs.count, s.frames.count], [2, 2, 2])
     }
 
+    /// 窗口一放大，露出一排有名字的链接，看着什么都有，搜索框却还是不在里面。
+    func testManyNamedLinksDoNotExcuseAMissingSearchField() {
+        var s = shot()
+        for i in 0..<12 {
+            s.elements.append(Scan.Raw(role: "AXLink", label: "封面播放", press: true, parent: 0))
+            s.refs.append(AXUIElementCreateApplication(pid_t(10 + i)))
+            s.frames.append(CGRect(x: 120 + 75 * CGFloat(i), y: 300, width: 70, height: 60))
+        }
+        XCTAssertFalse(s.isPoor, "只数个数，会以为控件是全的")
+        let words = [word("搜索音乐", 320, 125), word("封面", 125, 310)]
+        XCTAssertEqual(words.filter { !s.explains($0) }.map(\.text), ["搜索音乐"])
+    }
+
+    @MainActor func testAnAuditLastsOnlyWhileTheWindowStaysTheSame() {
+        var s = shot()
+        XCTAssertTrue(Audit(s, short: false).clears(s))
+        XCTAssertFalse(Audit(s, short: true).clears(s))
+        let was = Audit(s, short: false)
+        s.frames[0].size.width += 300
+        XCTAssertFalse(was.clears(s), "窗口放大了，要重新对")
+    }
+
+    func testAPositionExpiresWhenThePageTurns() {
+        let old = (1...10).map { word("歌单\($0)号", 200, 40 * CGFloat($0) + 100) }
+        let was = Basis(shot(), old, pictured: true)
+        XCTAssertFalse(was.turned(shot(), old))
+        XCTAssertFalse(was.turned(shot(), Array(old.dropLast(2)) + [word("已添加", 300, 300)]), "零星变化不算换页")
+        XCTAssertTrue(was.turned(shot(), (1...10).map { word("周杰伦的歌\($0)", 200, 40 * CGFloat($0) + 100) }))
+        var wide = shot()
+        wide.frames[0].size.width += 300
+        XCTAssertTrue(was.turned(wide, old))
+    }
+
     func testANamelessButtonTakesTheWordOnIt() {
         var s = shot()
         _ = Scan.adopt([hit(2, "AXButton", "", CGRect(x: 300, y: 200, width: 120, height: 34))], into: &s, words: [word("播放", 320, 207)])

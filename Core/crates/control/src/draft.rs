@@ -109,3 +109,10 @@ pub fn requested(goal: &str) -> bool {
     .iter()
     .any(|phrase| goal.contains(phrase))
 }
+
+/// 要存草稿时不能按的键：交出去的、丢掉的，还有另一种保存。
+/// 写信、选收件人这些路上的步骤照常做，不算。
+pub const RIVALS: &[&str] = &[
+    "提交", "发送", "发布", "发出", "发表", "放弃", "丢弃", "删除", "保存", "submit", "send",
+    "publish", "discard", "delete", "save",
+];

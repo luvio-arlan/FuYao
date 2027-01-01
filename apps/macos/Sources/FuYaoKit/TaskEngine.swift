@@ -287,6 +287,10 @@ public final class TaskEngine {
     var seenShot: Scan.Shot?
     /// 控件读不出来时，从同一个窗口的画面上认出来的字。
     @ObservationIgnored var seenWords: [WindowWords.Word] = []
+    /// 每个应用最近一次拿画面和控件树对账的结果。
+    @ObservationIgnored var audits: [pid_t: Audit] = [:]
+    /// 正在回答的这一轮，模型是照着哪一眼拿的主意。
+    @ObservationIgnored var basis: Basis?
     /// 那些字所在的画面，原始清晰度。
     @ObservationIgnored var seenFrame: WindowCapture.Frame?
     /// 在那张画面上找到的候选。

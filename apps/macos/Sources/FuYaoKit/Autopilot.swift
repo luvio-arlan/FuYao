@@ -542,6 +542,7 @@ extension TaskEngine {
         var tries = 0, stale = false
         while true {
             try Task.checkCancellation()
+            basis = seenShot.map { Basis($0, seenWords, pictured: seenFrame != nil) }
             let r = try brain.call("request")
             guard let body = r["body"] as? String else { throw LocalIssue.invalid }
             let response: LocalRunner.Stream
@@ -595,11 +596,11 @@ extension TaskEngine {
                           count < (step["do"] as? String == "draw" ? 48 : 8) else { return }
                     count += 1
                     phase = .working
-                    let before = queue
+                    let before = queue, turn = count - 1
                     queue = Task { @MainActor [weak self, s = step] in
                         var done = await before?.value ?? []
                         guard !Task.isCancelled, done.last?.ok != false, let self, self.rev == revision, self.taskId == task,
-                              self.stops == epoch, let r = try? await self.perform(s).0 else { return done }
+                              self.stops == epoch, let r = try? await self.next(s, turn).0 else { return done }
                         done.append(r)
                         return done
                     }
@@ -724,8 +725,11 @@ extension TaskEngine {
     /// 控件树里几乎没有东西（自绘的播放器、画布、远程桌面），就把画面上的字认出来补进去。在本机识别，不外发图片。
     private func readPicture(_ shot: Scan.Shot, _ app: NSRunningApplication, _ fork: Brain?) async throws -> [String: Any]? {
         if fork == nil { actuator.painted = nil }
-        guard shot.isPoor || shot.hasGaps, WindowCapture.allowed, let window = Actuator.Window(app), window.matches(shot) else { return nil }
-        if fork == nil { actuator.gaze.watch(window) }
+        let poor = shot.isPoor || shot.hasGaps
+        // 控件看着不少，也可能漏了要紧的。没对过账就拿画面对一次，对上了一阵子内不用再看。
+        guard poor || !shot.partial && audits[shot.pid]?.clears(shot) != true,
+              WindowCapture.allowed, let window = Actuator.Window(app), window.matches(shot) else { return nil }
+        if fork == nil, poor || audits[shot.pid]?.short == true { actuator.gaze.watch(window) }
         let words: [WindowWords.Word], frame: WindowCapture.Frame
         do { (words, frame) = try await WindowWords.sight(window) } catch is CancellationError { throw CancellationError() } catch {
             ledger.log("screen_words_failed", ["why": String(describing: error)])
@@ -734,10 +738,18 @@ extension TaskEngine {
         guard !words.isEmpty, app == actuator.workingApp, window.matches(shot) else { return nil }
         // 认出字的地方，再按位置问一次有没有没挂进控件树的输入框和按钮。
         var full = shot
-        let hits = await Scan.ask(shot.pid, at: words, known: shot.refs)
+        let left = poor ? words : words.filter { !shot.explains($0) }
+        let hits = await Scan.ask(shot.pid, at: left, known: shot.refs)
         try Task.checkCancellation()
         guard app == actuator.workingApp, window.matches(shot) else { return nil }
-        let rest = Scan.adopt(hits, into: &full, words: words)
+        let rest = Scan.adopt(hits, into: &full, words: left)
+        if !poor {
+            let short = full.elements.count > shot.elements.count || rest.count >= max(3, words.count / 8)
+            audits[shot.pid] = Audit(shot, short: short)
+            ledger.log("screen_audit", ["words": words.count, "left": left.count, "found": full.elements.count - shot.elements.count])
+            guard short else { return nil }
+            if fork == nil { actuator.gaze.watch(window) }
+        }
         let prepared = try await PreparedScene.prepare(full, words: rest)
         let last = try (fork ?? brain).observe(prepared.frame)
         guard fork == nil else { ahead.painted = true; return last }
@@ -774,9 +786,7 @@ extension TaskEngine {
             try Task.checkCancellation()
             let r: Done, b: Bound?
             if i < early.count { (r, b) = (early[i], try? bind(s)) } else {
-                // 前一步可能已经改变了界面，指着控件的步骤先重看一眼再绑定。
-                if i > 0, s["target"] != nil || ["type", "key", "menu", "scroll"].contains(s["do"] as? String ?? "") { try await look(settle: false) }
-                (r, b) = try await perform(s)
+                (r, b) = try await next(s, i)
             }
             lines.append(L("\(i + 1). \(r.title)：\(r.text)", "\(i + 1). \(r.title) — \(r.text)"))
             if r.ok {
@@ -842,6 +852,26 @@ extension TaskEngine {
             raw: t?["raw"] as? Int, look: r["look"] as? [String: Any], params: params,
             title: Self.title(verb, params, t?["label"] as? String)
         )
+    }
+
+    /// 前一步可能已经改变了界面，先重看一眼再做下一步。
+    /// 指着控件编号的，编号跟着控件走；报坐标的，说的是模型当时那张画面，页面换了就作废，不照旧位置点。
+    private func next(_ step: [String: Any], _ i: Int) async throws -> (Done, Bound?) {
+        let verb = step["do"] as? String ?? "", placed = ["click", "drag"].contains(verb) && (step["at"] ?? step["to"]) != nil
+        guard placed || i > 0 && (step["target"] != nil || ["type", "key", "menu", "scroll"].contains(verb)) else { return try await perform(step) }
+        try await look(settle: placed && i > 0)
+        if placed, let basis, let shot = seenShot, basis.turned(shot, seenWords) {
+            ledger.log("plan_outdated", ["step": i])
+            return (Done(title: L("这一步", "This step"), ok: false, text: L("页面已经换了，这个位置是照旧画面说的，没有点。按新的界面重新指", "The page has changed since that position was chosen. Nothing was clicked. Point again in the new window.")), nil)
+        }
+        return try await perform(step)
+    }
+
+    /// 放大核对要用眼前的画面，不用上一页的。模型本来就没看过画面的，不另外拍。
+    private func freshen(_ window: Actuator.Window, _ f: CGRect) async {
+        guard basis?.pictured == true, WindowCapture.allowed,
+              seenFrame.map({ $0.bounds != f || Ledger.now - $0.taken > 2500 }) ?? true else { return }
+        if let now = try? await WindowCapture.read(window, maxSide: 2880), window.current() { seenFrame = now }
     }
 
     /// 看完到动手之间，界面常常自己会变：来了条消息，列表刷新了，用户点了别处。
@@ -1030,6 +1060,7 @@ extension TaskEngine {
         let (kx, ky) = b.verb == "scroll" ? ("x", "y") : ("to_x", "to_y")
         guard let x = Double(b.params[kx] ?? ""), let y = Double(b.params[ky] ?? "") else { return nil }
         let name = b.params["onto_name"] ?? ""
+        await freshen(window, f)
         let p = name.isEmpty ? placed(x, y, in: f) : try await pinpoint(x, y, note: name, in: f, shot)?.point
         guard let p, f.contains(p), window.matches(shot), AX.frame(window.window) == f else { return nil }
         return .init(point: p)
@@ -1041,6 +1072,7 @@ extension TaskEngine {
         guard let x = Double(b.params["x"] ?? ""), let y = Double(b.params["y"] ?? "") else { return no(L("没有说清楚要点哪里", "The click location is missing.")) }
         guard let window = Actuator.Window(app), var shot = seenShot, window.matches(shot), let f = AX.frame(window.window) else { throw AX.Failure.changed }
         let note = b.params["note"] ?? ""
+        await freshen(window, f)
         guard let aim = try await pinpoint(x, y, note: note, in: f, shot) else {
             return no(L("画面里没有找到「\(note)」。先看新的画面，确认它在哪里，或者换个办法", "“\(note)” isn’t in the window. Look at the new image first, or try another way."))
         }

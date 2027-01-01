@@ -437,21 +437,54 @@ final class AutopilotTests: XCTestCase {
         XCTAssertEqual(e.answer?.unverified, 1)
     }
 
-    /// 拖动要落在说的那个控件上，右键不能当成左键。
-    func testDraggingLandsOnTheNamedControlAndRightClickIsNotAClick() async throws {
-        let (e, r, m) = try await rehearse([FakeModel.call("look", [:])], "把会话拖到存草稿上")
-        for _ in 0..<300 where m.requests.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+    @MainActor private final class Turner: NSObject {
+        weak var board: Rehearsal?
+        @objc func turn(_ sender: NSButton) {
+            guard let root = board?.window.contentView else { return }
+            for v in root.subviews where v !== sender { v.removeFromSuperview() }
+            for i in 0..<10 {
+                let t = NSTextField(labelWithString: "新页面第 \(i) 项")
+                t.frame = NSRect(x: 20, y: 60 + 20 * i, width: 200, height: 18)
+                root.addSubview(t)
+            }
+        }
+    }
+
+    /// 两步一起给出，第一步就翻了页：第二步报的是旧画面上的位置，不能照着点。
+    func testAPositionFromTheOldPageIsNotClickedAfterThePageTurns() async throws {
+        let turner = Turner()
+        let (e, r, m) = try await rehearse([act([["do": "click", "target": "e7"], ["do": "click", "at": [500, 500], "text": "第 3 条"]]), bye], "看看下一页") { r in
+            turner.board = r
+            for case let b as NSButton in r.window.contentView?.subviews ?? [] where b.title == "没反应" { (b.target, b.action) = (turner, #selector(Turner.turn(_:))) }
+        }
+        await settle(e)
+        XCTAssertEqual(e.steps.count, 1, "\(e.steps)")
+        XCTAssertTrue(sent(m, 1).contains("页面已经换了"), String(sent(m, 1).suffix(1500)))
+        XCTAssertEqual(r.sent, 0)
+    }
+
+    /// 拖动和右键都要真的交代下去，没看到变化就照实说。
+    /// 鼠标事件投不进自己的进程，落点准不准由 scripts/click_check.sh 跨应用核对。
+    func testDraggingAndRightClickAreDispatchedAndNeverOverclaimed() async throws {
+        let (e, r, m) = try await rehearse([bye], "把会话拖到存草稿上")
+        await settle(e)
         let screen = sent(m, 0)
         let id = try XCTUnwrap(screen.firstMatch(of: /(e\d+) [^\s]+ 只认鼠标的会话/)).1
-        await settle(e)
-        let (e2, r2, _) = try await rehearse([act([["do": "drag", "target": String(id), "onto": "e5"]]), bye], "把会话拖到存草稿上")
+        // 一次只留一个练习窗口，不然两个长得一样，分不清该动哪个。
+        r.close()
+        let (e2, r2, m2) = try await rehearse([act([["do": "drag", "target": String(id), "onto": "e5"]]), bye], "把会话拖到存草稿上")
         await settle(e2)
-        XCTAssertEqual(r2.status.stringValue, "放到了存草稿", "\(e2.steps)")
+        XCTAssertEqual(e2.steps.map(\.status), [.review])
+        XCTAssertEqual(r2.status.stringValue, "草稿")
         XCTAssertEqual(e2.steps.map(\.title), ["把「只认鼠标的会话」拖到「存草稿」"])
-        let (e3, r3, _) = try await rehearse([act([["do": "click", "target": String(id), "button": "right"]]), bye], "看看这条会话能做什么")
+        r2.close()
+        let (e3, r3, m3) = try await rehearse([act([["do": "click", "target": String(id), "button": "right"]]), bye], "看看这条会话能做什么")
         await settle(e3)
-        XCTAssertEqual(r3.status.stringValue, "打开了菜单", "\(e3.steps)")
-        _ = r
+        XCTAssertEqual(e3.steps.map(\.title), ["右键点「只认鼠标的会话」"])
+        XCTAssertEqual(e3.steps.map(\.status), [.review])
+        XCTAssertEqual(r3.status.stringValue, "草稿")
+        XCTAssertEqual([e2, e3].map { $0.answer?.outcome }, [.partial, .partial])
+        withExtendedLifetime((m2, m3)) {}
     }
 
     func testClickingAFieldMeansTheCursorIsThere() async throws {

@@ -1,5 +1,5 @@
 #!/bin/zsh
-# 跨进程核对：扶摇去点、去滚另一个应用，看对方到底收到没有。约 15 秒，期间靶子会到最前面一下。
+# 跨进程核对：扶摇去点、去拖、去滚另一个应用，看对方到底收到没有。约 20 秒，期间靶子会到最前面一下。
 # 单元测试只能点自己的窗口，点别人的窗口坐标换算不同，要靠它才测得出来。
 # 需要：本机签名证书（scripts/make_cert.sh），且扶摇已获准操作所有应用。
 # --forms 额外检查原生 WebKit 表单，测试应用没有提交或联网能力。
@@ -56,6 +56,10 @@ cat > "$D/plan.json" <<'JSON'
   {"call":"finish","args":{"summary":"打开了。","outcome":"done"}},
   {"call":"act","args":{"steps":[{"do":"key","key":"down"}]}},
   {"call":"finish","args":{"summary":"按了。","outcome":"done"}},
+  {"call":"act","args":{"steps":[{"do":"click","target":"$只认鼠标","button":"right"}]}},
+  {"call":"finish","args":{"summary":"打开了。","outcome":"done"}},
+  {"call":"act","args":{"steps":[{"do":"drag","target":"$只认鼠标","onto":"$收件盘"}]}},
+  {"call":"finish","args":{"summary":"拖过去了。","outcome":"done"}},
   {"call":"act","args":{"steps":[{"do":"click","target":"$只认鼠标"}]}},
   {"call":"finish","args":{"summary":"打开了。","outcome":"done"}}
 ]
@@ -157,6 +161,12 @@ key
 say 往下按一下
 idle
 print 第三次：按键
+say 右键看看那个会话
+idle
+print 右键
+say 把那个会话拖到收件盘
+idle
+print 拖动
 roll $r[2] $r[3] $r[4]
 wait 300
 roll $r[2] $r[5] $r[6]
@@ -203,18 +213,22 @@ elif [[ $mode == --forms ]]; then
   check "没有上传" "egress: 0" "$D/out"
 else
 check "点击位置准" "^PAD click 60,50$" "$D/target"
-n=$(grep -c "PAD click" "$D/target"); [[ $n == 2 ]] && echo "通过  两次任务，正好两次点击" || { echo "没过  两次任务，点了 $n 次"; bad=1 }
+n=$(grep -c "PAD click" "$D/target"); [[ $n == 3 ]] && echo "通过  两次点击加一次拖动，正好按下三次" || { echo "没过  应当按下三次，实际 $n 次"; bad=1 }
 check "靶子不在最前：点到并核实" "a0001 .* verified" "$D/out"
 check "焦点在扶摇面板：点到并核实" "a0002 .* verified" "$D/out"
 k=("${(@f)$(grep -E "^ +key: " "$D/out")}")
 if [[ $k[1] == *true* && $k[1] != *点击靶子* && $k[2] == *"true front: 点击靶子"* && $k[3] == *"true front: 点击靶子"* ]]; then echo "通过  三次开始时的情形都摆对了"
 else echo "没过  情形没摆对（测试时有人在用电脑？再跑一遍）"; bad=1; fi
 check "焦点在扶摇面板：按键送到并核实" "a0003 .* verified" "$D/out"
+check "右键点到并核实" "a0004 .* verified" "$D/out"
+check "右键位置准，没当成左键" "^PAD right 60,50$" "$D/target"
+check "拖动核实" "a0005 .* verified" "$D/out"
+check "拖动落在收件盘上" "^PAD drop 收件盘$" "$D/target"
 check "原生控件收到滚轮" "^PAD wheel -" "$D/target"
 check "网页滚动了" "^WEB scroll [1-9]" "$D/target"
 check "新按钮盖住原来的落点" "^COVER ready" "$D/target"
 check "说明无法核实落点" "无法确认点击位置|verify the click location" "$D/out"
-check "鼠标回退时拒绝点到遮挡物" "a0004 .* (review|failed|stopped|rejected)" "$D/out"
+check "鼠标回退时拒绝点到遮挡物" "a0006 .* (review|failed|stopped|rejected)" "$D/out"
 if grep -q '^COVER clicked' "$D/target"; then echo "没过  点到了遮挡物"; bad=1; else echo "通过  遮挡物没有被点到"; fi
 fi
 (( bad || ${VERBOSE:-0} )) && { cat "$D/target" "$D/out"; grep -hE "platform_accepted|screen_" "$D"/support/*.jsonl(N) </dev/null ; [[ -f "$D/plan.json.log" ]] && cat "$D/plan.json.log" }

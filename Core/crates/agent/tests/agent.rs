@@ -1694,6 +1694,35 @@ fn grounding_cannot_broaden_a_draft_to_a_different_button() {
     }
 }
 
+/// 存草稿之前总要先写信、选人，路上的步骤不能拦。
+#[test]
+fn steps_on_the_way_to_a_draft_are_allowed() {
+    for (goal, label, step) in [
+        (
+            "给张三写封信，存草稿",
+            "写信",
+            json!({"do":"click","target":"e1"}),
+        ),
+        (
+            "Write to Sam and save as draft",
+            "New message",
+            json!({"do":"click","target":"e1"}),
+        ),
+        (
+            "把这条拖到存草稿上",
+            "会话",
+            json!({"do":"drag","target":"e1","to":[500,500],"onto":"存草稿"}),
+        ),
+    ] {
+        let mut bot = control_bot(
+            goal,
+            vec![json!({"role":"AXButton","label":label,"press":true,"enabled":true,"shown":true})],
+        );
+        let r = bot.go(json!({"op":"bind","step":step}));
+        assert_eq!(r["verb"], "click", "{goal} -> {r}");
+    }
+}
+
 #[test]
 fn attachment_set_is_current_even_if_the_host_forgets_fresh() {
     for dialect in [Dialect::Chat, Dialect::Messages, Dialect::Responses] {

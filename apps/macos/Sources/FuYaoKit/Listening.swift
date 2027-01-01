@@ -49,6 +49,10 @@ enum WakeName {
 /// 别的应用正在往外放声音。麦克风会把歌词和视频里的话也听进来。
 enum Speakers {
     static func playing() -> Bool {
+        #if DEBUG
+        // 测试要哪种情形自己摆，不受这台电脑正在放什么影响。
+        if ProcessInfo.processInfo.processName == "xctest" { return false }
+        #endif
         guard !private_ else { return false }
         for id in list() where flag(id, kAudioProcessPropertyIsRunningOutput) && pid(id) != getpid() { return true }
         return false

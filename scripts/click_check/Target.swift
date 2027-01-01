@@ -18,6 +18,18 @@ final class Pad: NSView {
         status.stringValue = "打开了会话 \(hits)"
         out("PAD click \(Int(e.locationInWindow.x)),\(Int(e.locationInWindow.y))")
     }
+    private var dragged = false
+    override func mouseDragged(with _: NSEvent) { dragged = true }
+    override func mouseUp(with e: NSEvent) {
+        guard dragged else { return }
+        dragged = false
+        status.stringValue = "放下了"
+        out("PAD drop \(tray.frame.contains(e.locationInWindow) ? "收件盘" : "别处")")
+    }
+    override func rightMouseDown(with e: NSEvent) {
+        status.stringValue = "打开了菜单"
+        out("PAD right \(Int(e.locationInWindow.x)),\(Int(e.locationInWindow.y))")
+    }
     private var covered = false
     override func scrollWheel(with e: NSEvent) {
         out("PAD wheel \(Int(e.scrollingDeltaY))")
@@ -34,6 +46,9 @@ final class Pad: NSView {
     override func draw(_ r: NSRect) { NSColor.systemTeal.setFill(); r.fill() }
 }
 
+/// 拖动要落在这里。
+let tray = NSButton(title: "收件盘", target: nil, action: nil)
+
 final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var ready: () -> Void = {}
     func userContentController(_: WKUserContentController, didReceive m: WKScriptMessage) { out("WEB \(m.body)") }
@@ -42,15 +57,16 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let w = NSWindow(contentRect: NSRect(x: 40, y: 60, width: 320, height: 130), styleMask: [.titled], backing: .buffered, defer: false)
+let w = NSWindow(contentRect: NSRect(x: 40, y: 60, width: 320, height: 170), styleMask: [.titled], backing: .buffered, defer: false)
 w.title = "点击靶子"
-let root = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 130)), pad = Pad(frame: NSRect(x: 0, y: 0, width: 120, height: 100))
+let root = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 170)), pad = Pad(frame: NSRect(x: 0, y: 0, width: 120, height: 100))
 pad.status.frame = NSRect(x: 8, y: 104, width: 300, height: 20)
 let page = Page(), conf = WKWebViewConfiguration()
 conf.userContentController.add(page, name: "m")
 let web = WKWebView(frame: NSRect(x: 120, y: 0, width: 200, height: 100), configuration: conf)
 web.navigationDelegate = page
-root.subviews = [pad, pad.status, web]
+tray.frame = NSRect(x: 180, y: 130, width: 120, height: 30)
+root.subviews = [pad, pad.status, web, tray]
 w.contentView = root
 NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
     out("KEY \(e.keyCode) window=\(e.window != nil)")

@@ -97,11 +97,25 @@ extension Actuator {
                 var hit: AXUIElement?
                 let result = AXUIElementCopyElementAtPosition(AX.app(window.pid), Float(p.x), Float(p.y), &hit)
                 if result == .success, let hit, acceptsMouseHit(hit) { return p }
+                #if DEBUG || FUYAO_DEV
+                // 系统不支持在同一个进程里这样问。练习窗口改问自己：这一点最上面的是不是它。
+                if result == .notImplemented, AX.rehearsing, window.pid == getpid(), onTop(at: p) { return p }
+                #endif
                 // 按钮和输入框只认正中间，偏了就说明上面盖着东西。
                 guard x != 0.5 || visible.width > 120 && Self.wide.contains(identity.first ?? "") else { return nil }
             }
             return nil
         }
+
+        #if DEBUG || FUYAO_DEV
+        private func onTop(at p: CGPoint) -> Bool {
+            let at = CGPoint(x: p.x, y: CGDisplayBounds(CGMainDisplayID()).height - p.y)
+            let here = NSApp.windows.filter { $0.isVisible && $0.frame.contains(at) }
+            guard let w = here.first(where: { AX.attr(window.window, kAXTitleAttribute) as String? == $0.title }), let root = w.contentView,
+                  w.attachedSheet == nil, !(w.childWindows ?? []).contains(where: here.contains) else { return false }
+            return root.hitTest(w.convertPoint(fromScreen: at))?.accessibilityLabel() == identity.dropFirst(3).first
+        }
+        #endif
 
         /// 占一整行的东西。
         static let wide: Set<String> = ["AXRow", "AXCell", "AXGroup", "AXStaticText"]
