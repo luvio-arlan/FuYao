@@ -168,6 +168,7 @@ fn table_row(text: &str, hint: bool) -> Option<Turn> {
     Some(Turn {
         scope: if point { Scope::Guide } else { Scope::Auto },
         body: text.to_owned(),
+        form: None,
         answer: None,
         parsed: Parse {
             commands: vec![Command::TableRow { number, point }],
@@ -243,6 +244,7 @@ pub(crate) fn at_row(text: &str, hint: bool) -> Option<Turn> {
     Some(Turn {
         scope: if point { Scope::Guide } else { Scope::Auto },
         body: text.to_owned(),
+        form: None,
         answer: None,
         parsed: Parse {
             commands: vec![Command::AtRow {

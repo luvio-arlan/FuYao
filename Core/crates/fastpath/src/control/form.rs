@@ -15,9 +15,8 @@ pub(crate) fn draft_only(text: &str, context: &Context) -> Option<crate::Turn> {
         // negation ends if the user did not separate it from the command.
         let (limit, edit) = line.split_once(['。', '.', '，', ',', ';', '；'])?;
         let lower = limit.trim().to_ascii_lowercase();
-        fuyacontrol::draft::before_limit(&lower)?
-            .is_empty()
-            .then(|| edit.trim_start())
+        let subject = fuyacontrol::draft::before_limit(&lower)?;
+        (subject.is_empty() || form_name(subject)).then(|| edit.trim_start())
     })
     .or_else(|| {
         let lower = line.to_ascii_lowercase();
@@ -27,56 +26,55 @@ pub(crate) fn draft_only(text: &str, context: &Context) -> Option<crate::Turn> {
     let body = suffix(body, &[" but", " and", "但", "但是"])
         .unwrap_or(body)
         .trim_end_matches(['，', ',', ' ']);
+    let body = prefix(body, &["帮我", "帮忙", "麻烦", "请"])
+        .unwrap_or(body)
+        .trim_start();
     let low = body.to_ascii_lowercase();
-    let mut outside = String::new();
-    let mut quote = None;
-    for c in low.chars() {
-        if let Some(q) = quote {
-            if c == q {
-                quote = None;
-            }
-        } else {
-            match c {
-                '「' => quote = Some('」'),
-                '“' => quote = Some('”'),
-                '"' => quote = Some('"'),
-                _ => outside.push(c),
-            }
-        }
-    }
-    if quote.is_some()
-        || body.is_empty()
+    let outside = fuyacontrol::draft::outside(&low)?;
+    if body.is_empty()
         || [
-            "不", "别", "勿", "自己", "指导", "如何", "怎么", "不要", "只看", "先等", "?", "？",
-            "don't", "don’t", "do not", "before ", "show ", "guide ", "how ", "where ", "should ",
+            "不",
+            "别",
+            "勿",
+            "自己",
+            "指导",
+            "如何",
+            "怎么",
+            "只看",
+            "先等",
+            "?",
+            "？",
+            "提交",
+            "发出去",
+            "发布",
+            "发送",
+            "然后",
+            "并且",
+            "don't",
+            "don’t",
+            "do not",
+            "before ",
+            "show ",
+            "guide ",
+            "how ",
+            "where ",
+            "should ",
             "wait ",
+            "submit",
+            "send ",
+            "publish",
         ]
         .iter()
         .any(|s| outside.contains(s))
     {
         return None;
     }
-    let compact = low.trim_start_matches("先");
-    let named_form = prefix(compact, &["把这张", "把这个", "将这张", "将这个"])
-        .and_then(|b| prefix(b, &["申请表", "表单", "表格", "表"]))
-        .is_some_and(|end| matches!(end, "保存成草稿" | "存为草稿" | "保存为草稿" | "存成草稿"));
-    let draft = match compact {
-        "保存草稿" | "存草稿" | "保存成草稿" | "先保存草稿" | "存为草稿" | "保存为草稿" => {
-            Some("保存草稿")
-        }
-        "save as draft"
-        | "save draft"
-        | "save as a draft"
-        | "save the draft"
-        | "save it as a draft"
-        | "save this as a draft" => Some("Save draft"),
-        _ if named_form => Some("保存草稿"),
-        _ => None,
-    };
+    let draft = draft_name(&low);
     if let Some(name) = draft {
         return Some(Turn {
             scope: Scope::Auto,
             body: text.to_owned(),
+            form: None,
             answer: None,
             parsed: Parse {
                 commands: vec![Command::Click {
@@ -92,6 +90,9 @@ pub(crate) fn draft_only(text: &str, context: &Context) -> Option<crate::Turn> {
     if !low.contains('填')
         && !low.contains('写')
         && !low.contains("输入")
+        && !low.contains("录入")
+        && !low.contains("改成")
+        && !low.contains("改为")
         && !["fill ", "enter ", "put ", "set "]
             .iter()
             .any(|s| low.starts_with(s))
@@ -122,9 +123,50 @@ pub(crate) fn draft_only(text: &str, context: &Context) -> Option<crate::Turn> {
     Some(Turn {
         scope: Scope::Form,
         body: text.to_owned(),
+        form: None,
         answer: None,
         parsed,
     })
+}
+
+fn form_name(text: &str) -> bool {
+    let noun = prefix(text, &["这张", "这个", "这份"]).unwrap_or(text);
+    matches!(noun, "表" | "表格" | "表单" | "申请" | "申请表")
+}
+
+/// The entire affirmative clause must be a save operation. It may name a
+/// form, not an arbitrary target, and must not leave another action behind.
+fn draft_name(text: &str) -> Option<&'static str> {
+    let s = text.strip_prefix('先').unwrap_or(text);
+    let s = suffix(s, &["就好", "即可", "就行"]).unwrap_or(s);
+    if matches!(
+        s,
+        "save as draft"
+            | "save draft"
+            | "save as a draft"
+            | "save the draft"
+            | "save it as a draft"
+            | "save this as a draft"
+    ) {
+        return Some("Save draft");
+    }
+    if let Some(button) = prefix(s, &["点击", "点一下", "点下", "点按", "点"]) {
+        return fuyacontrol::draft::label(super::literal(button)).then_some("保存草稿");
+    }
+    let s = prefix(s, &["把", "将"]).unwrap_or(s);
+    let noun = suffix(
+        s,
+        &[
+            "保存成草稿",
+            "保存为草稿",
+            "保存草稿",
+            "存为草稿",
+            "存成草稿",
+            "存到草稿",
+            "存草稿",
+        ],
+    )?;
+    (noun.is_empty() || form_name(noun)).then_some("保存草稿")
 }
 
 /// No inferred facts and no dialogue history. A short, unambiguous request
@@ -233,6 +275,7 @@ pub(crate) fn missing_value(text: &str, context: &Context) -> Option<crate::Turn
             commands: vec![Command::RequestField { label }],
             unresolved: Vec::new(),
         },
+        form: None,
         answer: None,
     })
 }

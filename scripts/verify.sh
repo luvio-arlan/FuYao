@@ -16,6 +16,7 @@ rust() {
   cargo test --offline -p fuyaprotocol --features test-support --quiet
   cargo build --offline --locked -p fuyaffi
   python3 "$ROOT/scripts/check_local_routes.py" --debug
+  python3 "$ROOT/scripts/check_form_constraints.py" --debug
   FUYAO_TEST_PROFILE=debug python3 "$ROOT/scripts/test_agent_episodes.py"
   python3 "$ROOT/scripts/check_office.py" --debug
 }

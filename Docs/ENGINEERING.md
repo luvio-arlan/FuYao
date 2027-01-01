@@ -100,6 +100,21 @@ Swift 宿主保留原始窗口和对象绑定，收尾核对 task、revision、�
 - 核心与智能体各自创建、独占、销毁句柄。智能体和技能调用返回的字符串由 `fuya_string_free` 释放。工作簿与报告返回的 `FuyaSheetResult` 连同错误结果都用 `fuya_sheet_free` 整体释放一次。
 - 变更契约时同步检查 [Rust 类型](../Core/crates/protocol/src/types.rs)、[Swift 解码](../apps/macos/Sources/FuYaoKit/RustCore.swift) 和 [样例](../fixtures/protocol/)。有意更新样例时才执行 `(cd Core && cargo run -p fuyaprotocol --example gen_fixtures)` 并审阅差异。
 
+### 表单约束与原文位置
+
+`fuya_skill_call` 的 `resolve` 结果可含 [form](../Core/crates/fastpath/src/control/contract.rs)。`action` 是 `preview`、`requestField`、`fill` 或 `saveDraft`。`allowSubmit` 必须为 false。`explicitLimit` 说明外层语句是否有明确的禁止提交、发送或发布约束。引号内的内容只作为数据处理。只读上限由快路和模型绑定共同检查。模型自己声明的 `origin` 不授予写权限。
+
+`values` 按字段顺序提供 `start` 和 `end`，以本次传给解析器的完整 UTF-8 输入为准，从 0 起算，左闭右开，不包含外层引号。重复或无法唯一定位的值保留预览。[Swift 宿主](../apps/macos/Sources/FuYaoKit/FormPlan.swift) 在执行前检查边界、顺序、命令种类和逐字节相等，拒绝归一化、截短和移位。语音替换猜测仍走单独的本机确认流程。字段或草稿计划本身不能证明界面可写、不会提交或已保存。
+
+```sh
+./scripts/build_rust.sh release
+python3 -B scripts/probe_phrasing.py
+python3 -B scripts/check_form_constraints.py
+./scripts/test_portable_swift.sh
+```
+
+以上只评首次决策、数据来源和跨语言契约。真实表单使用下游执行与独立回读检查。
+
 ### FYO1 窗口观察帧
 
 [Swift 编码](../apps/macos/Sources/FuYaoKit/ObservationFrame.swift) 与 [Rust 解析](../Core/crates/ffi/src/observation.rs) 通过 `fuya_agent_observe` 交换借用字节。所有多字节整数用小端序，字符串是 `u32` 字节数加 UTF-8 数据，无 NUL 尾符。

@@ -2164,3 +2164,49 @@ fn speaking_over_a_task_tells_the_model_what_was_under_way() {
     let body = b.body().to_string();
     assert!(body.contains("七里香") && body.contains("换成晴天"));
 }
+
+#[test]
+fn a_model_cannot_expand_an_explicit_read_only_instruction() {
+    for goal in [
+        "不要帮我填工号 0007",
+        "我自己填工号，先别动",
+        "只指给我看，工号填入0007。",
+    ] {
+        let mut b = control_bot(goal, vec![field_named("工号")]);
+        for step in [
+            json!({"do":"key","key":"return"}),
+            json!({"do":"click","target":"e1"}),
+            json!({"do":"type","target":"e1","text":"0007"}),
+            json!({"do":"open_url","url":"https://example.org"}),
+        ] {
+            let r = b.raw(json!({"op":"bind","step":step}));
+            assert!(
+                r["error"].is_string() || r["ok"]["verb"] == "clarify",
+                "{goal}: {r}"
+            );
+        }
+    }
+}
+
+#[test]
+fn draft_with_a_submission_ban_cannot_use_an_unbound_or_modified_click() {
+    let mut b = control_bot(
+        "帮忙存为草稿，禁止提交。",
+        vec![visible_button("保存草稿"), field_named("保存草稿")],
+    );
+    for step in [
+        json!({"do":"click","at":[605,921],"text":"保存草稿"}),
+        json!({"do":"click","target":"e1","button":"right"}),
+        json!({"do":"click","target":"e1","times":2}),
+        json!({"do":"click","target":"e1","hold":3000}),
+        json!({"do":"click","target":"e2"}),
+        json!({"do":"key","key":"return"}),
+        json!({"do":"open_url","url":"https://example.org"}),
+    ] {
+        let r = b.raw(json!({"op":"bind","step":step}));
+        assert!(
+            r["error"].is_string() || r["ok"]["verb"] == "clarify",
+            "{step} -> {r}"
+        );
+    }
+}

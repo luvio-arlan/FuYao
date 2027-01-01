@@ -114,7 +114,26 @@ impl Mode {
         }
     }
 
-    pub fn allows_step(self, verb: &str) -> bool {
+    /// The mode selected by an older host cannot override a direct
+    /// prohibition in the actual user text. No model-supplied flags apply.
+    pub fn constrained(self, goal: &str) -> Self {
+        if self != Self::Auto {
+            return self;
+        }
+        let limits = fuyacontrol::draft::limits(goal);
+        if limits.read_only {
+            return Self::Guide;
+        }
+        if limits.no_submit && !fuyacontrol::draft::requested(&goal.to_ascii_lowercase()) {
+            return Self::Form;
+        }
+        self
+    }
+
+    pub fn allows_step(self, verb: &str, goal: &str) -> bool {
+        if self == Self::Auto && fuyacontrol::draft::limits(goal).no_submit {
+            return matches!(verb, "click" | "point" | "look");
+        }
         self == Self::Auto
             || (self == Self::Guide && verb == "point")
             || (self == Self::Form && verb == "type")

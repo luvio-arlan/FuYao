@@ -506,6 +506,7 @@ impl Agent {
                 during,
             } => {
                 self.decoder = None;
+                let mode = mode.constrained(&text);
                 let web = mode == Mode::Web;
                 // Every host supplies the complete allow-list for this turn.
                 // Changing it revokes old bodies, filenames and approvals even
@@ -911,7 +912,7 @@ impl Agent {
         let Value::Object(step) = self.reveal(Value::Object(step.clone()))? else {
             return Err("步骤格式不对".into());
         };
-        if !self.mode.allows_step(s(&step, "do")) {
+        if !self.mode.allows_step(s(&step, "do"), &self.goal) {
             return Err("action_not_allowed".into());
         }
         if self.pointed && s(&step, "do") == "key" {
@@ -1005,6 +1006,15 @@ impl Agent {
                 // 指着画面上的一处点。是什么控件由平台按位置去问，风险也按问到的真名算。
                 let spot = pair(step.get("at"));
                 let b = target(spot.is_none())?;
+                if fuyacontrol::draft::limits(&self.goal).no_submit
+                    && (spot.is_some()
+                        || b.as_ref().is_none_or(|n| n.role != "AXButton")
+                        || ["button", "times", "hold", "to", "onto"]
+                            .iter()
+                            .any(|k| step.contains_key(*k)))
+                {
+                    return Err("draft_requires_single_button".into());
+                }
                 let drag = kind == "drag";
                 if drag {
                     // 拖到哪里也要说得出来：名字一起过闸门，拖进废纸篓就是删除。

@@ -87,6 +87,7 @@ fn plan(body: &str, commands: Vec<Command>) -> Turn {
     Turn {
         scope: Scope::Guide,
         body: body.to_owned(),
+        form: None,
         answer: None,
         parsed: Parse {
             commands,

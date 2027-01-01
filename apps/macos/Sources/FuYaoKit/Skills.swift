@@ -236,6 +236,7 @@ public enum Skills {
         let body: String
         let parsed: Parsed
         let answer: String?
+        var form: FormPlan? = nil
     }
 
     static func completionGoal(_ text: String) -> CompletionGoal {
@@ -246,7 +247,11 @@ public enum Skills {
 
     static func resolve(_ text: String, _ context: ParseContext, previous: Interaction) throws -> Turn {
         struct R: Encodable { let op = "resolve"; let text: String; let context: ParseContext; let previous: Interaction }
-        return try call(R(text: text, context: context, previous: previous))
+        let turn: Turn = try call(R(text: text, context: context, previous: previous))
+        guard turn.form?.matches(turn, raw: text) ?? (turn.scope != .form) else {
+            throw RustCoreError.rejected(L("无法核对字段来源，请重新指定。", "Could not verify the field values. Specify each field again."))
+        }
+        return turn
     }
 
     /// ASR-only candidates for a local question. The core cannot issue a

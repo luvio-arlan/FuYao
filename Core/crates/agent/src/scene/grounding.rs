@@ -336,6 +336,17 @@ impl Scene {
         let raw_goal = goal;
         let goal = goal.to_lowercase();
         let label = label_key(&n.label);
+        let limits = fuyacontrol::draft::limits(raw_goal);
+        if action == "type" && limits.read_only {
+            return Some(question("excluded", &[]));
+        }
+        if action == "click"
+            && limits.no_submit
+            && (!fuyacontrol::draft::requested(&goal)
+                || !fuyacontrol::draft::label(&fuyacontrol::key(&label)))
+        {
+            return Some(question("unavailable", &[]));
+        }
         if action == "click"
             && !n.edit
             && fuyacontrol::draft::requested(&goal)

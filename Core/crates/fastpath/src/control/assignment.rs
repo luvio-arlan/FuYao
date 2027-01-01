@@ -34,6 +34,17 @@ fn outside<'a>(s: &'a str, separators: &[&str]) -> Option<(&'a str, &'a str)> {
 pub(super) fn value(raw: &str) -> Option<&str> {
     let raw = raw.trim().trim_start_matches([':', '：', ' ']);
     let raw = raw.strip_suffix(['。', '.']).unwrap_or(raw).trim_end();
+    let raw = raw
+        .strip_suffix('吧')
+        .filter(|before| {
+            before.ends_with(['」', '”', '’', '"', '》', ' '])
+                || before
+                    .chars()
+                    .next_back()
+                    .is_some_and(|ch| ch.is_ascii_digit())
+        })
+        .unwrap_or(raw)
+        .trim_end();
     let text = literal(raw);
     if text.trim().is_empty()
         || text.len() > 16_384
@@ -63,6 +74,17 @@ pub(super) fn value(raw: &str) -> Option<&str> {
             "提交",
             "别动",
             "不用",
+            "未知",
+            "不知道",
+            "待定",
+            "上次那个",
+            "不确定",
+            "不记得",
+            "忘了",
+            "还是",
+            "或者",
+            "也许",
+            "随便",
             "但不",
             " and press",
             " and leave",
@@ -237,8 +259,30 @@ fn next_en(part: &str, reverse: bool) -> Option<(&str, Option<&str>)> {
     Some((one.trim(), Some(rest)))
 }
 
+fn field_name(name: &str) -> &str {
+    let name = name.trim().trim_end_matches(['。', '.', '！', '!', ' ']);
+    let name = name.trim_end_matches(['里', '中']);
+    let name = prefix(name, &["我的", "在"]).unwrap_or(name);
+    let name = suffix(name, &["帮我", "帮忙", "就"]).unwrap_or(name);
+    let name = suffix(
+        name,
+        &["输入框", "那一栏", "这一栏", "这一格", "一栏", "这栏"],
+    )
+    .unwrap_or(name);
+    name.strip_suffix('栏')
+        .filter(|s| fuyacontrol::known_field(s))
+        .unwrap_or(name)
+}
+
 fn zh_pair(part: &str, pair: bool) -> Option<(&str, &str)> {
-    let (name, text) = if let Some((v, k)) = outside(part, &["填到", "填进", "写到"]) {
+    let (name, text) = if let Some(rest) = prefix(part, &["录入"]) {
+        let (k, v) = rest.split_at(rest.find(['「', '“', '‘', '"', '《'])?);
+        let v = v.trim_end_matches(['。', '.', ' ']);
+        if !fuyacontrol::known_field(k) || literal(v) == v {
+            return None;
+        }
+        (k, v)
+    } else if let Some((v, k)) = outside(part, &["填到", "填进", "写到", "写进"]) {
         if v.contains(['把', '将'])
             || v.starts_with(['按', '从', '用'])
             || k.ends_with(['表', '单'])
@@ -265,19 +309,20 @@ fn zh_pair(part: &str, pair: bool) -> Option<(&str, &str)> {
             return None;
         }
         (k, v)
-    } else if pair {
-        outside(part, &["写", "填"])?
     } else {
-        return None;
+        let (k, v) = outside(part, &["写个", "写", "填"])?;
+        // In isolation 写 may request composition. Only a quoted literal
+        // or a code with an explicit field is a complete short assignment.
+        let quoted = v.trim_start().starts_with(['「', '“', '‘', '"', '《']);
+        if !pair && !quoted && !v.trim_start().starts_with(|c: char| c.is_ascii_digit()) {
+            return None;
+        }
+        if !pair && !fuyacontrol::known_field(field_name(k)) {
+            return None;
+        }
+        (k, v)
     };
-    let name = name.trim().trim_end_matches(['。', '.', '！', '!', ' ']);
-    let name = name.trim_end_matches(['里', '中']);
-    let name = prefix(name, &["我的", "在"]).unwrap_or(name);
-    let name = suffix(name, &["输入框", "那一栏", "这一栏", "一栏"]).unwrap_or(name);
-    let name = name
-        .strip_suffix('栏')
-        .filter(|s| fuyacontrol::known_field(s))
-        .unwrap_or(name);
+    let name = field_name(name);
     if [
         "不",
         "勿",
@@ -331,7 +376,7 @@ pub(super) fn fields(s: &str, ctx: &Context) -> Option<Command> {
             .iter()
             .all(|s| s.contains(['填', '写']) || s.contains("输入"));
     if !en
-        && ((!s.contains(['填', '写', '改', '补']) && !s.contains("输入"))
+        && ((!s.contains(['填', '写', '改', '补']) && !s.contains("输入") && !s.contains("录入"))
             || (ctx.quote_lens.is_some() || ctx.todo_lens.is_some()) && !s.contains('填'))
     {
         return None;
@@ -414,12 +459,19 @@ pub(crate) fn declared(text: &str, ctx: &Context) -> Option<crate::Turn> {
     let s = text.trim_end_matches(['。', '.', '！', '!', ' ']);
     let (fact, action) = outside(s, &[". ", "。", "，", ", ", "；", "; "])?;
     let action = action.trim();
-    let action = prefix(action, &["please ", "请帮我", "请你", "帮我", "请"])
+    let action = prefix(action, &["please ", "请帮我", "请你", "帮我", "帮忙", "请"])
         .unwrap_or(action)
         .trim();
+    let (action, named) =
+        if let Some(name) = action.strip_prefix("填一下").filter(|s| !s.is_empty()) {
+            ("填一下", Some(name.trim()))
+        } else {
+            (action, None)
+        };
     if !matches!(
         action.to_ascii_lowercase().as_str(),
         "填上"
+            | "写上去"
             | "填进去"
             | "填一下"
             | "照填"
@@ -445,11 +497,25 @@ pub(crate) fn declared(text: &str, ctx: &Context) -> Option<crate::Turn> {
     let fact = prefix(fact, &["我的", "my "]).unwrap_or(fact);
     let (name, raw) = if let Some(rest) = fact.strip_prefix("我叫") {
         ("姓名", rest)
+    } else if let Some((value, name)) = fact.strip_prefix('在').and_then(|s| outside(s, &["这个"]))
+    {
+        named?;
+        (name, value)
     } else {
-        outside(fact, &[" is ", "是"])?
+        let (left, right) = outside(fact, &[" is ", "是"])?;
+        if !fuyacontrol::known_field(left)
+            && fuyacontrol::known_field(right)
+            && left
+                .trim_start()
+                .starts_with(|c: char| c.is_ascii_digit() || "「“‘".contains(c))
+        {
+            (right, left)
+        } else {
+            (left, right)
+        }
     };
     let name = name.trim();
-    if !fuyacontrol::known_field(name) {
+    if named.is_some_and(|expected| expected != name) || !fuyacontrol::known_field(name) {
         return None;
     }
     let original = raw.trim();
@@ -506,6 +572,7 @@ pub(crate) fn declared(text: &str, ctx: &Context) -> Option<crate::Turn> {
     Some(Turn {
         scope: Scope::Form,
         body: text.to_owned(),
+        form: None,
         answer: None,
         parsed: Parse {
             commands: vec![Command::Fill {

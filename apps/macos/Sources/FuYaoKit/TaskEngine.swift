@@ -444,7 +444,9 @@ public final class TaskEngine {
         // often not recognized as a grammatical question. Never use that
         // ambiguity to reattach files or the screen after “Question only”.
         let staysPrivate = textOnly && instruction.scope == .auto && parsed.commands.isEmpty
-        let scope: Interaction = staysPrivate ? .ask : scopeLock ?? instruction.scope
+        let requested = scopeLock ?? instruction.scope
+        let preview = instruction.form?.action == .preview
+        let scope: Interaction = staysPrivate ? .ask : (preview && requested.canDriveDesktop ? .guide : requested)
         if scope == .auto, instruction.scope == .auto, parsed.unresolved.isEmpty, parsed.commands.count == 1,
            case .guide(let action) = parsed.commands[0] {
             if action == .undoFill {
@@ -504,6 +506,12 @@ public final class TaskEngine {
         phase = .idle
         begin(text, source: source, submittedAt: submittedAt)
         (answer, question, recalled, route) = (nil, nil, nil, .none)
+        if preview && requested.canDriveDesktop {
+            route = .local
+            notice = Notice(kind: .ask, text: L("没有填写或提交。请分别说出字段和要填写的内容。", "Nothing filled or submitted. Specify each field and the value to enter."))
+            claim()
+            return
+        }
         if interaction == .ask, let value = instruction.answer {
             // A local calculation is a complete, read-only turn. No old
             // model conversation may supply a different numeric result.

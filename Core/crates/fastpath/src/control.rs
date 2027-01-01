@@ -4,6 +4,9 @@
 use crate::{Command, Context, FieldValue, Guide, names::app_list, num::chinese};
 
 mod assignment;
+mod contract;
+pub(crate) use contract::constrain;
+pub use contract::{FormAction, FormPlan, ValueSource};
 mod completion;
 pub use completion::{CompletionGoal, completion_goal};
 mod row;

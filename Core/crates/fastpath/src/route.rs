@@ -25,14 +25,17 @@ pub struct Turn {
     pub body: String,
     pub parsed: Parse,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub form: Option<crate::FormPlan>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
 }
 
 impl Turn {
-    fn read_only(scope: Scope, body: &str) -> Self {
+    pub(crate) fn read_only(scope: Scope, body: &str) -> Self {
         Self {
             scope,
             body: body.to_owned(),
+            form: None,
             answer: None,
             parsed: Parse {
                 commands: vec![],
@@ -44,6 +47,7 @@ impl Turn {
         Self {
             scope: Scope::Guide,
             body: body.to_owned(),
+            form: None,
             answer: None,
             parsed: Parse {
                 commands: vec![Command::Point { label }],
@@ -385,6 +389,11 @@ fn limit_actions(lower: &str) -> bool {
 }
 
 pub fn resolve(text: &str, context: &Context, previous: Scope) -> Turn {
+    let turn = route(text, context, previous);
+    crate::control::constrain(text, context, turn)
+}
+
+fn route(text: &str, context: &Context, previous: Scope) -> Turn {
     let original = text.trim();
     let s = addressed(original);
     let lower = s.to_ascii_lowercase();
@@ -400,6 +409,7 @@ pub fn resolve(text: &str, context: &Context, previous: Scope) -> Turn {
             return Turn {
                 scope: Scope::Auto,
                 body: s.to_owned(),
+                form: None,
                 answer: None,
                 parsed: Parse {
                     commands: vec![command],
@@ -411,6 +421,7 @@ pub fn resolve(text: &str, context: &Context, previous: Scope) -> Turn {
             return Turn {
                 scope: Scope::Auto,
                 body: s.to_owned(),
+                form: None,
                 answer: None,
                 parsed: Parse {
                     commands: vec![command],
@@ -422,6 +433,7 @@ pub fn resolve(text: &str, context: &Context, previous: Scope) -> Turn {
             return Turn {
                 scope: Scope::Auto,
                 body: s.to_owned(),
+                form: None,
                 answer: None,
                 parsed: Parse {
                     commands: vec![Command::Guide {
@@ -452,6 +464,7 @@ pub fn resolve(text: &str, context: &Context, previous: Scope) -> Turn {
             return Turn {
                 scope: Scope::Ask,
                 body: s.to_owned(),
+                form: None,
                 answer: Some(value),
                 parsed: Parse {
                     commands: Vec::new(),
@@ -500,6 +513,7 @@ pub fn resolve(text: &str, context: &Context, previous: Scope) -> Turn {
             return Turn {
                 scope: Scope::Ask,
                 body: s.to_owned(),
+                form: None,
                 answer: None,
                 parsed: Parse {
                     commands: vec![Command::Guide {
@@ -535,6 +549,7 @@ pub fn resolve(text: &str, context: &Context, previous: Scope) -> Turn {
             return Turn {
                 scope: Scope::Auto,
                 body: s.to_owned(),
+                form: None,
                 answer: None,
                 parsed: Parse {
                     commands: vec![action],
@@ -547,6 +562,9 @@ pub fn resolve(text: &str, context: &Context, previous: Scope) -> Turn {
             && let Some(turn) = crate::control::at_row(s, false)
         {
             return turn;
+        }
+        if fuyacontrol::draft::limits(s).read_only {
+            return Turn::read_only(Scope::Guide, s);
         }
         if let Some(turn) = crate::control::draft_only(s, context)
             .or_else(|| crate::control::missing_value(s, context))
@@ -655,7 +673,8 @@ pub fn resolve(text: &str, context: &Context, previous: Scope) -> Turn {
             || lower.ends_with("在哪里")
             || lower.ends_with("在哪儿")
             || lower.ends_with("在哪");
-        let blocked = limit_actions(&lower)
+        let visible = fuyacontrol::draft::outside(&lower).unwrap_or_else(|| lower.clone());
+        let blocked = limit_actions(&visible)
             || [
                 "不要操作",
                 "我自己点",
@@ -720,7 +739,7 @@ pub fn resolve(text: &str, context: &Context, previous: Scope) -> Turn {
                 "别发布",
             ]
             .iter()
-            .any(|p| lower.contains(p));
+            .any(|p| visible.contains(p));
         if asks || blocked {
             let parsed = parse(s, context);
             if let [Command::Point { label }] = parsed.commands.as_slice()
@@ -793,6 +812,7 @@ pub fn resolve(text: &str, context: &Context, previous: Scope) -> Turn {
     Turn {
         scope,
         body: original.to_owned(),
+        form: None,
         answer: None,
         parsed,
     }

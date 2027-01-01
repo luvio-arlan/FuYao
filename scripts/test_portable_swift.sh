@@ -18,8 +18,8 @@ let package = Package(name: "Portable", targets: [
 ])
 EOF
 cp -R Sources/CoreFFI "$dir/Sources/"
-cp Sources/FuYaoKit/{CompletionGoal,Language,Skills,Interaction,RustCore,Ledger,LedgerStorage}.swift "$dir/Sources/FuYaoKit/"
-cp Tests/FuYaoKitTests/{CompletionGoalTests,LedgerTests}.swift "$dir/Tests/FuYaoKitTests/"
+cp Sources/FuYaoKit/{CompletionGoal,FormPlan,Language,Skills,Interaction,RustCore,Ledger,LedgerStorage}.swift "$dir/Sources/FuYaoKit/"
+cp Tests/FuYaoKitTests/{CompletionGoalTests,LedgerTests,FormPlanTests}.swift "$dir/Tests/FuYaoKitTests/"
 export FUYAO_TEST_TRACE="$dir/activity.v2.jsonl"
 swift test --package-path "$dir" -Xlinker "$CARGO_TARGET_DIR/debug/libfuyaffi.a" "$@"
 if [[ -f "$FUYAO_TEST_TRACE" ]]; then
