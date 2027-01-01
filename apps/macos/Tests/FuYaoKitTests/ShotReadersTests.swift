@@ -131,4 +131,53 @@ private actor ReadLog {
         let map = try await ShotReaders.read(source, workers: 4, chunk: 1)
         XCTAssertEqual(map.cuts, (1..<9).map { $0 * 20 })
     }
+
+    func testPulseDurationInSecondsAndReturnToDifferentScene() async throws {
+        for (fps, maximum) in [(15, 2), (30, 4), (60, 9)] {
+            let p = 2 * fps
+            var rgb = Data(repeating: 35, count: 16 * 16 * 3 * p)
+            rgb.append(Data(repeating: 255, count: 16 * 16 * 3 * maximum))
+            rgb.append(Data(repeating: 37, count: 16 * 16 * 3 * p))
+            rgb.append(Data(repeating: 255, count: 16 * 16 * 3 * (maximum + 1)))
+            rgb.append(Data(repeating: 36, count: 16 * 16 * 3 * p))
+            let film = try ShotFilm(rgb: rgb, width: 16, height: 16, fps: fps)
+            let map = try await ShotReaders.read(film, workers: 4, chunk: 3)
+            XCTAssertEqual(map.cuts, [2 * p + maximum, 2 * p + 2 * maximum + 1])
+            XCTAssertEqual(map.blocked, Array(p..<(p + maximum)))
+            let options = try map.propose(length: fps, roles: [.detail])
+            XCTAssertTrue(options.allSatisfy { $0.end <= p || $0.start >= p + maximum })
+        }
+    }
+
+    func testSmallBackgroundStepWithSubjectRelocationVersusMotionAlone() async throws {
+        func frame(gray: UInt8, top: Bool) -> Data {
+            let mark = Data(repeating: 228, count: 3 * 16)
+            let field = Data(repeating: gray, count: 3 * 16 * 15)
+            return top ? mark + field : field + mark
+        }
+        // The subject jumps between distant areas, with and without a
+        // concurrent low-contrast change across the rest of the frame.
+        for (tone, expected) in [(UInt8(105), [Int]()), (108, [20])] {
+            var rgb = Data()
+            for _ in 0..<20 { rgb.append(frame(gray: 105, top: true)) }
+            for _ in 0..<20 { rgb.append(frame(gray: tone, top: false)) }
+            let map = try await ShotReaders.read(ShotFilm(rgb: rgb, width: 16, height: 16, fps: 20), workers: 2)
+            XCTAssertEqual(map.cuts, expected)
+        }
+        let drift = try await ShotReaders.read(film([105,109,106,110,106]), workers: 2)
+        XCTAssertTrue(drift.cuts.isEmpty)
+    }
+
+    func testNestedPulsesAreBlockedExactlyOnceInSourceOrder() async throws {
+        var rgb = Data()
+        for (gray, n) in [(20,12),(190,3),(50,3),(190,3),(20,12)] {
+            rgb.append(Data(repeating: UInt8(gray), count: n * 16 * 16 * 3))
+        }
+        let film = try ShotFilm(rgb: rgb, width: 16, height: 16, fps: 60)
+        let map = try await ShotReaders.read(film, workers: 4, chunk: 2)
+        XCTAssertEqual(map.cuts, [])
+        XCTAssertEqual(map.blocked, Array(12..<21))
+        let ids = try map.propose(length: 12, roles: [.detail]).map(\.id)
+        XCTAssertEqual(ids, [0,21])
+    }
 }

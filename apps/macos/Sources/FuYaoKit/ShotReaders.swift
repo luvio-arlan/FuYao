@@ -47,7 +47,7 @@ enum ShotReaders {
             }
             return batches.flatMap { $0 }
         }
-        let map = ShotMap(source: film.id, fps: film.fps, frames: frames)
+        let map = try ShotMap(film: film, frames: frames)
         try Task.checkCancellation()
         return map
     }
@@ -85,11 +85,11 @@ struct ShotMap: Equatable, Sendable {
     let frames: [FrameOptics]
     let cuts, blocked: [Int]
 
-    fileprivate init(source: UUID, fps: Int, frames: [FrameOptics]) {
-        self.source = source
-        self.fps = fps
+    fileprivate init(film: ShotFilm, frames: [FrameOptics]) throws {
+        source = film.id
+        fps = film.fps
         self.frames = frames
-        (cuts, blocked) = FrameOptics.transitions(frames)
+        (cuts, blocked) = try film.transitions(frames)
     }
 
     /// One id per possible start. A choice never straddles a detected cut.

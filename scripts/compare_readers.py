@@ -27,10 +27,12 @@ def build_driver(output, name="ReadFilm", extra=()):
 def fixture(path, fps, kind):
     """Only the cut contrast or the presence of a flash changes between runs."""
     palette = [32, 154, 60, 220, 78, 193, 40, 148, 52]
-    if kind == "subtle":
+    if kind in ("subtle", "bright"):
         palette = [105, 118, 103, 114, 107, 119, 108, 117, 107]
-    elif kind == "faint":
+    elif kind in ("faint", "exposure"):
         palette = [105, 109, 106, 110, 106, 109, 106, 110, 107]
+    elif kind == "local":
+        palette = [105] * SHOTS
     with path.open("xb") as stream:
         for shot, gray in enumerate(palette):
             pixel = bytes([gray, gray, gray])
@@ -38,6 +40,9 @@ def fixture(path, fps, kind):
             for tick in range(4 * fps):
                 if tick - (fps + fps // 2) in range(flash_length(kind)):
                     stream.write(bytes([255]) * (WIDTH * HEIGHT * 3))
+                    continue
+                if kind in ("exposure", "bright"):
+                    stream.write(row * HEIGHT)
                     continue
                 x = (tick * (shot + 2) * 3 // fps) % (WIDTH - 16)
                 y = (shot * 7) % (HEIGHT - 12)
@@ -58,7 +63,7 @@ def proxy(source, output, fps):
 
 
 def flash_length(kind):
-    return {"flash": 1, "double": 2}.get(kind, 0)
+    return {"flash": 1, "double": 2, "four": 4}.get(kind, 0)
 
 
 def valid(starts, length, total, cuts, slots, blocked=()):
@@ -101,7 +106,7 @@ def check(report, fps, kind):
         last_ns = receipt["ns"]
     if len(seen) != n:
         raise ValueError("partial progress")
-    truth = list(range(4 * fps, n, 4 * fps))
+    truth = [] if kind in ("local", "exposure", "bright") else list(range(4 * fps, n, 4 * fps))
     flashes = {shot * 4 * fps + fps + fps // 2 + i
                for shot in range(SHOTS) for i in range(flash_length(kind))}
     blocked = set(report["blocked"])
@@ -149,7 +154,7 @@ def main():
         driver = Path(tmp) / "read"
         build_driver(driver)
         results, timing = [], []
-        kinds = ["hard", "subtle", "flash", "faint", "double"]
+        kinds = ["hard", "subtle", "flash", "faint", "double", "four", "local", "exposure", "bright"]
         if opts.lighthouse:
             kinds.append("lighthouse")
         for kind in kinds:

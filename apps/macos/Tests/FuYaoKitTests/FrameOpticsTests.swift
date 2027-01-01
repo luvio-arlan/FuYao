@@ -14,7 +14,7 @@ final class FrameOpticsTests: XCTestCase {
     func testCutIsNotAction() throws {
         let film = try flat([33,232,84], count: 20)
         let values = try film.measure(0..<60)
-        XCTAssertEqual(FrameOptics.transitions(values).cuts, [20,40])
+        XCTAssertEqual(FrameOptics.boundaries(values), [20,40])
         XCTAssertEqual(values.map(\.luma), [33,232,84].flatMap { Array(repeating: $0, count: 20) } as [UInt8])
         XCTAssertEqual(values[20].delta, 199 * 100)
         XCTAssertEqual(values[39].delta, 0)
@@ -32,7 +32,7 @@ final class FrameOpticsTests: XCTestCase {
         }
         let film = try ShotFilm(rgb: pixels.dropFirst(5), width: 16, height: 16, fps: 4)
         let values = try film.measure(0..<16)
-        XCTAssertEqual(FrameOptics.transitions(values).cuts, [8])
+        XCTAssertEqual(FrameOptics.boundaries(values), [8])
         XCTAssertEqual(values[7].luma, values[8].luma)
         XCTAssertGreaterThan(values[8].color, 0)
         XCTAssertGreaterThan(values[8].detail, 0)
@@ -41,10 +41,10 @@ final class FrameOpticsTests: XCTestCase {
 
     func testSmoothDriftAndSteadyFastChangeAreNotSeriesOfHardCuts() throws {
         let film = try flat(Array(stride(from: UInt8(0), through: 250, by: 5)), count: 1)
-        XCTAssertEqual(FrameOptics.transitions(try film.measure(0..<51)).cuts, [])
+        XCTAssertEqual(FrameOptics.boundaries(try film.measure(0..<51)), [])
         let jump = try flat([0,35,70,105,140,175,210,245], count: 1)
-        XCTAssertEqual(FrameOptics.transitions(try jump.measure(0..<8)).cuts, [])
-        XCTAssertEqual(FrameOptics.transitions([]).cuts, [])
+        XCTAssertEqual(FrameOptics.boundaries(try jump.measure(0..<8)), [])
+        XCTAssertEqual(FrameOptics.boundaries([]), [])
     }
 
     func testRejectsBadOrPartialFrameBuffersBeforeAccess() throws {
