@@ -1,9 +1,9 @@
-//! `fuya-bench`：基准与对照实验的命令行入口。
+//! `fuyabench` 是基准与对照实验的命令行入口。
 //!
-//! 用法：
-//!   fuya-bench abi [iters]
-//!   fuya-bench codec [iters] [elements]
-//!   fuya-bench agent [elements]
+//! 用法
+//!   fuyabench abi [iters]
+//!   fuyabench codec [iters] [elements]
+//!   fuyabench agent [elements]
 
 use std::process::ExitCode;
 
@@ -14,7 +14,7 @@ fn arg(args: &[String], i: usize, default: usize) -> usize {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first().map(String::as_str) else {
-        eprintln!("usage: fuya-bench <abi|codec|agent> [args]");
+        eprintln!("usage: fuyabench <abi|codec|agent> [args]");
         return ExitCode::from(2);
     };
     let out = match cmd {

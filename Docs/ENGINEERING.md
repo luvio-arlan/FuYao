@@ -2,6 +2,17 @@
 
 产品与目标架构见[主报告](FUYAO.md)，当前验证命令见[研发进度](STATUS.md)。本页记录仓库当前的运行方式与接口。命令从仓库根目录执行。Swift 源码集中在 [FuYaoKit](../apps/macos/Sources/FuYaoKit/)，测试在 [FuYaoKitTests](../apps/macos/Tests/FuYaoKitTests/)。
 
+## 云端开发
+
+Codex Cloud 选择私有环境 FuYao、仓库 `luvio-arlan/FuYao`、分支 `main`。在 Linux 仓库根目录运行以下命令。首次安装使用用户目录和包管理器网络访问，复用本机 Cargo 缓存。检查范围包括 Rust、Python、FFI、协议、表单合成任务、许可、品牌及历史记录完整性。无需上传 Mac 桌面数据或模型权重。
+
+```sh
+bash scripts/cloud.sh setup
+bash scripts/cloud.sh test
+```
+
+[云端脚本](../scripts/cloud.sh) 要求基础镜像提供 cc、curl、zsh、shasum 和 Python 3。依赖或锁文件变动后再执行 setup。只有下列 Mac 路径能完成桌面端验收。
+
 ## 构建和安装
 
 使用 macOS 26、提供 Swift 6.2 与 macOS 26 SDK 的 Xcode、Rust 1.88 或更新版本、Python 3 和 zsh。完整检查还用到 rustfmt、Clippy 和 `protoc`。首次准备 Cargo 缓存需要网络。
