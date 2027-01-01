@@ -60,14 +60,27 @@ def measure(events, output, *, finish="model"):
                 tail_ms=round(reports[-1] - verified[-1], 1) if reports and verified else None)
 
 
-def trial(folder, pace, ticking, grouping, think_ms, trace=None, *, wait="whole", legacy=None, finish="model"):
+def model_plan(grouping, think_ms):
     write = dict(do="type", target="$标题", text="北岸", replace=True)
     save = dict(do="click", target="$存草稿")
-    batches = {"split": [[write], [save]], "batch": [[write, save]], "false_finish": []}
+    batches = {"split": [[write], [save]], "batch": [[write, save]], "false_finish": [],
+               "title_only": [[write]], "wrong_title": [[dict(write, text="南岸")]],
+               "overlong": [[write, save, write, save]], "duplicate": [[write, save, save]]}
     plan = [dict(call="act", args=dict(steps=steps)) for steps in batches[grouping]]
     plan.append(dict(call="finish", args=dict(outcome="done", summary="已存好北岸草稿。")))
     for item in plan:
         item["think"] = think_ms / 1000
+    return plan
+
+
+def scenario(pace, ticking, grouping, *, experiment=None):
+    scene = f"{pace}.{'tick' if ticking else 'steady'}.{grouping}"
+    return f"loop_v2.e6.{scene}.{experiment}" if experiment else f"loop_v2.{scene}"
+
+
+def trial(folder, pace, ticking, grouping, think_ms, trace=None, *, wait="whole", legacy=None,
+          finish="model", meter=None):
+    plan = model_plan(grouping, think_ms)
     path = folder / "plan.json"
     path.write_text(json.dumps(plan), encoding="utf-8")
     steps = folder / "steps.txt"
@@ -77,11 +90,13 @@ def trial(folder, pace, ticking, grouping, think_ms, trace=None, *, wait="whole"
                FUYAO_WINDOW_WAIT=wait, FUYAO_PLAN_FINISH=finish,
                FUYAO_QUIET_UI="1", FUYAO_PANEL_CHECK="1", FUYAO_NO_CAPTURE="1")
     env.pop("FAKE_LOG", None)
-    with subprocess.Popen([sys.executable, str(ROOT / "scripts/fake_model.py"), str(path), "0", "0"],
-                          stdout=subprocess.PIPE, text=True, env=env) as server:
+    cmd = [sys.executable, str(ROOT / "scripts/fake_model.py"), str(path), "0", "0"]
+    if meter is not None:
+        cmd.append("--count")
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, env=env) as server:
         try:
             port = int(server.stdout.readline())
-            scene = f"loop_v2.{pace}.{'tick' if ticking else 'steady'}.{grouping}"
+            scene = scenario(pace, ticking, grouping, experiment=finish if meter is not None else None)
             steps.write_text(f"""lang chinese
 scene {scene} simple
 live
@@ -99,6 +114,10 @@ quit
                                  text=True, timeout=25, check=True)
         finally:
             server.terminate()
+            if meter is not None:
+                server.wait(timeout=5)
+                with meter.open("x", encoding="utf-8") as counts:
+                    counts.write(server.stdout.read())
     events = [json.loads(line) for line in (support / "activity.jsonl").read_text().splitlines()]
     if trace is not None:
         # Never merge a partial run into an existing result. Preserve the raw

@@ -140,8 +140,7 @@ enum DevScript {
                     rehearsal = r
                 case "draftcheck":
                     if let r = rehearsal {
-                        let saved = r.hasDraft(arg)
-                        d.engine.ledger.draftOracle(saved: saved, sends: r.sent)
+                        let saved = r.checkDraft(arg,ledger:d.engine.ledger)
                         print("draftcheck saved=\(saved) sent=\(r.sent) ticking=\(r.clockRunning)")
                         fflush(stdout)
                     }

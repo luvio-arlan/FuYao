@@ -20,6 +20,30 @@ final class LedgerTests: XCTestCase {
         }
     }
 
+    #if DEBUG || FUYAO_DEV
+    func testIndependentDraftCountsStayInV2AndContainNoFieldContent() async throws {
+        let log = Ledger(url:file)
+        log.begin("sample")
+        log.beginRevision(1,submittedAt:Ledger.now)
+        log.draftOracle(saved:true,sends:0,saves:2,titleMatches:true,titleEmpty:false,otherUnchanged:true)
+        log.log("test",["title_matches":false,"saves":2,"title_empty":true,"other_unchanged":true])
+        log.flush()
+        let trace = try rows(directory.appendingPathComponent("ledger.v2.jsonl"))
+        let row = try XCTUnwrap(trace.first { $0["name"] as? String == "draft_oracle" })
+        let data = try XCTUnwrap(row["data"] as? [String:Any])
+        XCTAssertEqual(data["outcome"] as? String,"saved")
+        XCTAssertEqual(data["writes"] as? Int,0)
+        XCTAssertEqual(data["saves"] as? Int,2)
+        XCTAssertEqual(data["title_matches"] as? Bool,true)
+        XCTAssertEqual(data["title_empty"] as? Bool,false)
+        XCTAssertEqual(data["other_unchanged"] as? Bool,true)
+        XCTAssertEqual(data.count,6)
+        let old = try rows(file)
+        XCTAssertEqual(old.count,1)
+        XCTAssertTrue((old.first?["data"] as? [String:Any])?.isEmpty == true)
+    }
+    #endif
+
     func testOrderingAcrossBurstsAndRuns() async throws {
         let log = Ledger(url: file)
         for i in 1...4 {

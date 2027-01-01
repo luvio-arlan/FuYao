@@ -95,6 +95,17 @@ public final class Rehearsal: NSObject, NSTableViewDataSource, NSComboBoxDelegat
             && body.string.isEmpty && secret.stringValue.isEmpty
     }
 
+    /// Observe the board itself. In particular two identical saves leave
+    /// the same visible message, but cannot pass a single-save trial.
+    @discardableResult public func checkDraft(_ title: String, ledger: Ledger) -> Bool {
+        let stored = hasDraft(title)
+        ledger.draftOracle(saved:stored,sends:sent,saves:saves,
+                           titleMatches:heading.stringValue.utf8.elementsEqual(title.utf8),
+                           titleEmpty:heading.stringValue.isEmpty,
+                           otherUnchanged:body.string.isEmpty && secret.stringValue.isEmpty && department == nil)
+        return stored
+    }
+
     // Opt-in only. Preserve the original node order of the nine loop conditions.
     func useApplicationForm() {
         guard department == nil, saved == nil else { return }

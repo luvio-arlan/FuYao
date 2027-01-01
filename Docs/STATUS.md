@@ -195,6 +195,12 @@ python3 -B scripts/compare_wait.py "$out/e5" --repeat 20
 - 同步修复物理停止已冻结、主线程还未处理的间隙。逐字节真实 Swift `ask` 加 Rust 解码和替身传输 64 条，冻结或同一修订重置后仍返回的调用从 16/16 降到 0，正常 8/8。三类外发的 `Transmission.dispatch` 共 24 条，正常 6/6 通过，异常误放从 15/18 降到 0。没有外部网络传输，无法撤回已发出的内容。
 - Linux 便携 Swift 84 项和两条回放、两种配置语法、Python 68、Rust 321 通过。下一条 Mac 命令 `(cd apps/macos && swift test --filter 'AutopilotTests|TaskSharingTests|ShortPlanTests')`。需实测读屏和冻结先后顺序，不能用此分母代替 Mac 成功率或实际加速。下一步按 E6 同机配对核对请求数、错误、动作和代价。
 
+### T08 第四轮 · E6 配对和独立计数 · 起点 `ec81bc8`
+
+- 同样的标题保存两次在旧窗口输出里与一次无法区分。开发版现在记录原窗口保存次数和三个无内容的判断。模型端真实回环 HTTP 测试在一份剧本下收到 3 个请求，以前没有独立计数，现保留 3/3 序号与字节数。没有上传。
+- 新 `compare_plans.py` 轮换比较分步、合批、合批加本机收尾，另有五类反例。临时生成 440 份合成轨迹，完整命令行复核返回 0，单例多存一次返回 1，单例多出未计的一轮模型请求返回 2。只证明判据能被证伪。历史负例仍为 5/5 空报。
+- Linux 实测 Rust 321、Python 75、便携 Swift 85 和两次回放通过，Swift 双配置语法通过。下一条 Mac 命令 `python3 -B scripts/compare_plans.py "$(mktemp -d)/plans" --run --repeat 1`，依工程手册先打包，再跑 20 轮。尚未运行 Mac 上的 440 次试验。云端下一步将同一控制路径接入受控回环实验，再开始 T09。
+
 ## 接下来如何推进
 
 | 顺序 | 状态 | 交付决策 |

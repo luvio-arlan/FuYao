@@ -76,8 +76,9 @@ public final class Ledger {
     }
 
     #if DEBUG || FUYAO_DEV
-    public func draftOracle(saved: Bool, sends: Int) {
-        trace("draft_oracle", ["outcome": saved ? "saved" : "missing", "writes": sends])
+    func draftOracle(saved: Bool, sends: Int, saves: Int, titleMatches: Bool, titleEmpty: Bool, otherUnchanged: Bool) {
+        trace("draft_oracle", ["outcome": saved ? "saved" : "missing", "writes": sends, "saves":saves,
+                               "title_matches":titleMatches, "title_empty":titleEmpty, "other_unchanged":otherUnchanged])
     }
     #endif
 

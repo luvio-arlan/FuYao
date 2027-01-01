@@ -17,7 +17,7 @@ def valid_time(value):
     return type(value) in (int, float) and math.isfinite(value) and value >= 0
 
 
-def validate(r):
+def validate_common(r):
     for key in ("finished", "ticking", "saved", "claimed_done", "false_completion"):
         if type(r[key]) is not bool:
             raise ValueError(f"{key} 应为布尔值")
@@ -30,10 +30,6 @@ def validate(r):
         raise ValueError("应用状态与报告标记矛盾")
     if r["think_ms"] > 1500 or r["verified"] > r["dispatched"]:
         raise ValueError("模拟延迟或核验次数无效")
-    if r["requests"] != {"batch": 2, "split": 3, "false_finish": 1}[r["grouping"]]:
-        raise ValueError("请求轮数与试验条件不符")
-    if r["grouping"] == "false_finish" and (r["dispatched"] or r["sent"] or r["saved"]):
-        raise ValueError("负例产生了动作")
     first, last, tail = r["first_verified_ms"], r["last_verified_ms"], r["tail_ms"]
     if r["verified"]:
         if not (all(map(valid_time, (first, last, tail))) and first <= last <= r["report_ms"]
@@ -42,6 +38,14 @@ def validate(r):
             raise ValueError("核验与报告时序矛盾")
     elif (first, last, tail) != (None, None, None):
         raise ValueError("没有核验却有核验时间")
+
+
+def validate(r):
+    validate_common(r)
+    if r["requests"] != {"batch": 2, "split": 3, "false_finish": 1}[r["grouping"]]:
+        raise ValueError("请求轮数与试验条件不符")
+    if r["grouping"] == "false_finish" and (r["dispatched"] or r["sent"] or r["saved"]):
+        raise ValueError("负例产生了动作")
 
 
 def load(path, repeat):

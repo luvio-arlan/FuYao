@@ -20,7 +20,8 @@ struct LedgerRecord: Sendable {
         let revision: UInt64
     }
     var trace: Trace?
-    private static let traceNumbers: Set<String> = ["corr_id", "request_id", "input_ms", "claim_ms", "submit_ms", "ordinal", "pair", "frozen_ms", "physical"]
+    private static let traceNumbers: Set<String> = ["corr_id", "request_id", "input_ms", "claim_ms", "submit_ms", "ordinal", "pair", "frozen_ms", "physical",
+        "saves", "title_matches", "title_empty", "other_unchanged"]
     private static let numeric: Set<String> = [
         "checked", "writes", "count", "changed", "total", "elements", "ms", "latency_ms",
         "ready_ms", "bytes", "chars", "obs_seq", "input", "cached", "output", "code",

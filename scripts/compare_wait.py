@@ -24,9 +24,9 @@ def schedule(repeat):
                 yield rep, case, policy
 
 
-def evidence(row, events):
+def evidence(row, events, *, experiment=None):
     """Require the mode actually selected by the host and a complete v2 trace."""
-    scene = f"loop_v2.{row['pace']}.{'tick' if row['ticking'] else 'steady'}.{row['grouping']}"
+    scene = probe_loop.scenario(row["pace"], row["ticking"], row["grouping"], experiment=experiment)
     if not events or any(e["v"] != 2 or e["scenario"] != scene for e in events):
         raise ValueError("轨迹版本或场景不符")
     audit = score.score(events)
@@ -35,6 +35,8 @@ def evidence(row, events):
     if audit["tasks"][0]["incomplete"]:
         raise ValueError("轨迹不完整 " + str(audit["tasks"][0]["incomplete"]))
     revision = audit["tasks"][0]["revisions"][0]
+    if experiment is None and (revision.get("finish_policy", "model") != "model" or "local_finish" in revision):
+        raise ValueError("E5 必须固定模型收尾")
     oracle = revision["oracle"]
     if (oracle["writes"] != row["sent"] or (oracle["outcome"] == "saved" and not oracle["writes"]) != row["saved"]
             or (revision["goal_outcome"] == "done") != row["claimed_done"]):
