@@ -2,6 +2,7 @@
 //! evaluator share these rules. Never pass editable values or DOM identifiers.
 pub mod draft;
 pub mod field;
+pub mod motion;
 
 const FIELDS: &[&[&str]] = &[
     &["标题", "title", "heading"],

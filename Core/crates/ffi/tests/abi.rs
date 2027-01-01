@@ -56,7 +56,7 @@ fn poll(h: *mut fuyaffi::FuyacoreHandle) -> String {
 
 #[test]
 fn version_reports_abi_and_protocol() {
-    assert_eq!(version(), r#"{"abi":10005,"protocol":1}"#);
+    assert_eq!(version(), r#"{"abi":10006,"protocol":1}"#);
     // 缓冲区不足时只返回所需长度，不写入。
     assert_eq!(unsafe { fuya_core_version(std::ptr::null_mut(), 0) }, 27);
 }
@@ -240,6 +240,7 @@ fn header_and_exports_stay_in_sync() {
         "fuya_core_create",
         "fuya_core_destroy",
         "fuya_core_version",
+        "fuya_motion_range",
         "fuya_core_submit_event",
         "fuya_core_submit_event_cstr",
         "fuya_core_poll_commands",
@@ -257,7 +258,7 @@ fn header_and_exports_stay_in_sync() {
     ] {
         assert!(header.contains(sym), "header missing {sym}");
     }
-    assert!(header.contains("FUYA_ABI_VERSION 10005"));
+    assert!(header.contains("FUYA_ABI_VERSION 10006"));
     assert!(header.contains("FUYA_ERR_EVENT (-2)"));
 }
 

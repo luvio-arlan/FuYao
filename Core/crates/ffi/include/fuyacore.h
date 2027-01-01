@@ -16,7 +16,7 @@
 extern "C" {
 #endif
 
-#define FUYA_ABI_VERSION 10005
+#define FUYA_ABI_VERSION 10006
 
 #define FUYA_OK 0
 #define FUYA_ERR_INPUT (-1)
@@ -29,8 +29,18 @@ typedef struct FuyacoreHandle FuyacoreHandle;
 FuyacoreHandle *fuya_core_create(void);
 void fuya_core_destroy(FuyacoreHandle *handle);
 
-/* 写入 {"abi":10005,"protocol":1}，返回所需字节数（含 NUL）。 */
+/* 写入 {"abi":10006,"protocol":1}，返回所需字节数（含 NUL）。 */
 int32_t fuya_core_version(char *out, size_t cap);
+
+/* Read-only one-axis center envelope. Positions in points, times in seconds.
+ * 1..32 strictly ordered samples, at most 2 s history. early and late are
+ * delays since the last sample. Only FUYA_OK gives a usable interval.
+ * FUYA_ERR_EVENT indicates inconsistent assumptions or observations.
+ * The range never authorizes input. No pointers retained. */
+typedef struct { double at, low, high; } FuyaMotionSample;
+typedef struct { double low, high; int32_t status; } FuyaMotionRange;
+FuyaMotionRange fuya_motion_range(const FuyaMotionSample *samples, size_t count,
+                                 double speed, double acceleration, double early, double late);
 
 /* 提交一条 CoreEvent（JSON 信封 {"v":1,"body":{...}}）。成功返回 FUYA_OK。 */
 int32_t fuya_core_submit_event(FuyacoreHandle *handle,

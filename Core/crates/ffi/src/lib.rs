@@ -6,6 +6,8 @@
 //!   调用方据此扩容重试。
 //! - 任何入口都不 panic：内部错误转为返回码与错误信息。
 
+mod motion;
+pub use motion::{FuyaMotionRange, FuyaMotionSample, fuya_motion_range};
 mod observation;
 pub use observation::fuya_agent_observe;
 mod sheet;
@@ -31,7 +33,7 @@ pub const FUYA_ERR_INTERNAL: i32 = -5;
 pub const FUYA_ERR_HANDLE: i32 = -4;
 
 /// ABI 版本号：主版本 * 10000 + 次版本。
-pub const FUYA_ABI_VERSION: u32 = 1_0005;
+pub const FUYA_ABI_VERSION: u32 = 1_0006;
 
 /// 不透明核心句柄。
 pub struct FuyacoreHandle {

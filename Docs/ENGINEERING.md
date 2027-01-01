@@ -79,7 +79,7 @@ python3 scripts/agent_episodes.py --runner "$FUYAO_NATIVE_RUNNER" --weights "$FU
 
 ### 核心事件与内存所有权
 
-[C 头文件](../Core/crates/ffi/include/fuyacore.h) 定义 ABI 10005。用 `fuya_core_version` 检查版本。`fuya_core_submit_event` 接收 UTF-8 JSON 并在成功时返回 0。可先提交以下启动事件，再提交同一任务的[用户输入样例](../fixtures/protocol/event_user_input.json)。
+[C 头文件](../Core/crates/ffi/include/fuyacore.h) 定义 ABI 10006。用 `fuya_core_version` 检查版本。`fuya_core_submit_event` 接收 UTF-8 JSON 并在成功时返回 0。可先提交以下启动事件，再提交同一任务的[用户输入样例](../fixtures/protocol/event_user_input.json)。
 
 ```json
 {"v":1,"body":{"type":"startTask","taskId":"6f1c2a54-3f0e-4d2b-9a51-1f5f3f0e8b21","ts":1700000000000}}
@@ -249,6 +249,22 @@ python3 -B scripts/portable_plans.py --repeat 20 --think-ms 0 > "$out/0.csv"
 位置通知触发 [GuideCadence](../apps/macos/Sources/FuYaoKit/GuidePlacement.swift)。空闲后在主线程下一次调度重读，后续读取起点间隔至少为一帧和最近耗时四倍中的较大值。耗时峰值每轮减半衰减。按显示器最大刷新率在 30–120 Hz 间取值，未知用 60 Hz。在最近通知 55 ms 内移动则短暂跟读，没变则只在尾端补一次，允许新的通知提早该次读取。清除时取消排队并重置时钟。手动点击的双端核对独立于跟读节奏。
 
 纯平移比较面板内框、标签和曲线的完整局部几何。图形相同就移动原面板，位置真的变化仍作废按下事件。标签会挡住面板、控件或之前的标签时换位置，所有候选都冲突就不显示。运行 `FUYAO_MEASURE_GUIDE=1 ./scripts/test_portable_swift.sh --filter GuideGeometryTests` 对照虚拟刷新，测的是给定读取延时下的几何偏差和读取次数。Mac 还要在不同缩放比下观察实际呈现时刻、耗电、漏通知、遮挡恢复、拖动时的屏幕切换和语音提示。
+
+### 动态目标的离线计算
+
+ABI 10006 新增只读 `fuya_motion_range`，不保留句柄或历史。单轴输入 1 至 32 个 `FuyaMotionSample`，每项为单调时间（秒）与位置闭区间（屏幕点）。时刻在 0 至 10⁹ 秒内，间隔至少 1 微秒，整段不超过 2 秒，位置绝对值至多 10⁷ 点。采样时的每轴速度上限为 0 至 10⁵ 点/秒，每轴连续加速度幅值上限取零或 10⁻⁸ 至 10⁷ 点/秒²。预测起止为末样本后 0 至 1 秒。调用方负责真实测量误差、时钟、对象、尺寸和可见性。返回 `FuyaMotionRange` 的 status 等于 0 才可读，−1 为参数无效，−2 为观测和假设不相容。没有可用区间时应停止外推。结果不能用于核销或授权。
+
+在仓库根目录复核 [§6.6.1 的推导](FUYAO.md#661-同一段历史能不能决定落点)。Rust 穷举无新依赖，独立数值对照的 Python 包只装在临时环境。每步仅约束相邻的位移和速度，不使用 Rust 递推。最后增加一段没有观测且末速度不受限的运动，分别求早、晚两个端点的上下界。求解未收敛、可行性不一致、差异超过 10⁻⁵ 点都使脚本失败。
+
+```sh
+(cd Core && cargo test --locked --offline -p fuyacontrol --test motion)
+./scripts/build_rust.sh release
+envdir="$(mktemp -d)"
+python3 -m venv "$envdir/venv"
+"$envdir/venv/bin/python" -m pip install clarabel==0.11.1 numpy scipy
+"$envdir/venv/bin/python" -B scripts/check_motion.py
+"$envdir/venv/bin/python" -B scripts/check_motion.py --seed 8850307 --count 12000
+```
 
 ### 单击能否核验
 

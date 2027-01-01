@@ -37,7 +37,7 @@ final class FuYaoKitTests: XCTestCase {
     }
 
     func testAbiMatchesHeader() {
-        XCTAssertTrue(RustCore().version.contains("\"abi\":10005"), RustCore().version)
+        XCTAssertTrue(RustCore().version.contains("\"abi\":10006"), RustCore().version)
     }
 
     func testUnknownTaskIsRejected() {
