@@ -60,4 +60,116 @@ final class GuideGeometryTests: XCTestCase {
         let p = try XCTUnwrap(GuidePlacement(target: wide, label: label, screen: s))
         XCTAssertTrue(s.contains(p.ring))
     }
+
+    func testCrowdedScreenDoesNotSacrificeAnotherControl() {
+        let screen = CGRect(x: -320, y: 400, width: 320, height: 240)
+        let button = CGRect(x: -188, y: 502, width: 56, height: 36)
+        let label = CGSize(width: 152, height: 34)
+        XCTAssertNotNil(GuidePlacement(target: button, label: label, screen: screen))
+        let otherControls = [CGRect(x: -320, y: 400, width: 320, height: 86),
+                             CGRect(x: -320, y: 554, width: 320, height: 86)]
+        XCTAssertNil(GuidePlacement(target: button, label: label, screen: screen, avoiding: otherControls))
+    }
+
+    func testTranslateTheWindowOnlyWhenEveryStrokeMovesTogether() throws {
+        let screen = CGRect(x: -1440, y: -800, width: 1440, height: 800)
+        let target = CGRect(x: -1010, y: -430, width: 100, height: 24)
+        func place(_ rect: CGRect, avoiding: [CGRect] = []) throws -> GuidePlacement {
+            try XCTUnwrap(GuidePlacement(target: rect, label: .init(width: 170, height: 34),
+                                         screen: screen, avoiding: [rect] + avoiding))
+        }
+        let original = try place(target)
+        for delta in -240...480 {
+            let moved = try place(target.offsetBy(dx: CGFloat(delta), dy: 21))
+            XCTAssertTrue(moved.sameDrawing(as: original))
+        }
+        // A rounded caption may remain still while the ring moves or clips.
+        XCTAssertFalse(try place(target.offsetBy(dx: 0.25, dy: 0)).sameDrawing(as: original))
+        XCTAssertFalse(try place(target.insetBy(dx: 0, dy: 1)).sameDrawing(as: original))
+        XCTAssertFalse(try place(target, avoiding: [original.tag]).sameDrawing(as: original))
+        XCTAssertFalse(try place(target.offsetBy(dx: -470, dy: 0)).sameDrawing(as: original))
+    }
+
+    func testRefreshCoalescesBurstsAndReplacesLateProbe() throws {
+        var c = GuideCadence()
+        XCTAssertEqual(c.notify(at: 10, hz: 120), 10)
+        for _ in 0..<100 {
+            XCTAssertNil(c.notify(at: 10.0001, hz: 120))
+        }
+        // Some providers notify just before committing geometry.
+        let tail = try XCTUnwrap(c.finished(start: 10.0002, end: 10.001, moved: false, hz: 120))
+        XCTAssertGreaterThanOrEqual(tail, 10.045)
+        let next = try XCTUnwrap(c.notify(at: 10.002, hz: 120))
+        XCTAssertEqual(next, 10.0002 + 1.0/120, accuracy: 1e-9)
+        XCTAssertLessThan(next, tail)
+        XCTAssertNil(c.notify(at: 10.003, hz: 120))
+        let follow = try XCTUnwrap(c.finished(start: next, end: next + 0.001, moved: true, hz: 120))
+        XCTAssertEqual(follow, next + 1.0/120, accuracy: 1e-9)
+        let last = try XCTUnwrap(c.finished(start: follow, end: follow + 0.001, moved: false, hz: 120))
+        XCTAssertLessThanOrEqual(last, 10.063)
+        XCTAssertNil(c.finished(start: last, end: last + 0.002, moved: true, hz: 120))
+        XCTAssertEqual(c.notify(at: 90, hz: 60), 90)
+    }
+
+    func testSlowGeometryReadsBackOffEvenDuringNotificationStorm() throws {
+        for rate in [0, 24, 60, 90, 120, 240] {
+            var c = GuideCadence()
+            var start = try XCTUnwrap(c.notify(at: 0, hz: rate))
+            for _ in 0..<100 {
+                let end = start + 0.027
+                let follow = c.finished(start: start, end: end, moved: true, hz: rate)
+                let scheduled = try XCTUnwrap(c.notify(at: end, hz: rate) ?? follow)
+                XCTAssertGreaterThanOrEqual(scheduled - start, 0.108 - 1e-9)
+                start = scheduled
+            }
+        }
+    }
+
+    /// Continuous translation at 600 pt/s. Each display tick signals that
+    /// geometry has changed, then samples the last completed read at frame end.
+    func testMovingGuideWithVirtualDisplayAndSerialReader() {
+        for hz in [60, 90, 120] {
+            let period = 1 / Double(hz)
+            for cost in [0.001, 0.027] {
+                func simulate(legacy: Bool) -> (outside: Int, reads: Int) {
+                    var cadence = GuideCadence()
+                    var busyUntil = 0.0, due: Double?
+                    var frames: [(ready: Double, position: Double)] = [(0, 0)]
+                    for tick in 0..<hz {
+                        let now = max(busyUntil, Double(tick) * period)
+                        if legacy {
+                            if due == nil { due = now + 0.045 }
+                        } else if let next = cadence.notify(at: now, hz: hz) {
+                            due = next
+                        }
+                        while let start = due, start < Double(tick + 1) * period - 1e-9 {
+                            busyUntil = start + cost
+                            frames.append((busyUntil, start * 600))
+                            due = legacy ? nil : cadence.finished(start: start, end: busyUntil, moved: true, hz: hz)
+                        }
+                    }
+                    let outside = (1...hz).filter { tick in
+                        let t = Double(tick) * period
+                        let shown = frames.last { $0.ready <= t }?.position ?? 0
+                        return t * 600 - shown > 12
+                    }
+                    return (outside.count, frames.count - 1)
+                }
+                let old = simulate(legacy: true), new = simulate(legacy: false)
+                if ProcessInfo.processInfo.environment["FUYAO_MEASURE_GUIDE"] == "1" {
+                    print("Guide \(hz)Hz, \(cost)s read · fixed \(old), adaptive \(new)")
+                }
+                if cost == 0.001 {
+                    XCTAssertGreaterThanOrEqual(old.outside, hz / 2)
+                    XCTAssertEqual(new.outside, 0)
+                    XCTAssertLessThanOrEqual(new.reads, hz)
+                } else {
+                    // Slow providers cannot follow a target this small at
+                    // this speed. Keep main-thread occupancy bounded.
+                    XCTAssertLessThanOrEqual(new.reads, 10)
+                    XCTAssertGreaterThan(new.outside, 0)
+                }
+            }
+        }
+    }
 }

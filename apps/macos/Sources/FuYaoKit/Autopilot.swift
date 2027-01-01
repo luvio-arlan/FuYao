@@ -1192,7 +1192,10 @@ extension TaskEngine {
         if b.verb == "point" {
             guard let raw = b.raw, let shot = seenShot, let app = actuator.workingApp, let window = Actuator.Window(app),
                   let target = GuideTarget(window: window, shot: shot, raw: raw, note: b.params["note"] ?? "") else { return no(L("它不在看得见的地方，先滚动过去", "The control is offscreen. Scroll to it first.")) }
-            guard onPoint?(target) == true else { return no(L("画不到屏幕上", "Couldn’t highlight this control")) }
+            guard onPoint?(target) == true else {
+                guard window.app.isActive else { return no(L("请先切回原窗口。", "Switch back to the original window.")) }
+                return no(L("没法在这里画标记。\(target.directions)", "I couldn’t draw a marker here. \(target.directions)"))
+            }
             return Done(title: b.title, ok: true, text: interaction == .guide ? target.directions : L("圈出来了。等用户自己操作，不要替他点", "Highlighted. Wait for the user to act. Do not click it."))
         }
         // 画在扶摇自己的透明层上，不碰任何应用，也不过闸门。

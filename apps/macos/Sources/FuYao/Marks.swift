@@ -22,6 +22,7 @@ final class Marks: NSObject {
     func panelResized() { if !pins.isEmpty { scheduleRefresh() } }
     private var fade: Task<Void, Never>?
     private var layout: Task<Void, Never>?
+    private var cadence = GuideCadence()
     private var watch: Any?
     private var press: GuideContact?
     var visited: (UUID) -> Void = { _ in }
@@ -106,26 +107,50 @@ final class Marks: NSObject {
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
     }
 
+    private var refreshRate: Int {
+        pins.compactMap { $0.window.screen?.maximumFramesPerSecond }.max() ?? 60
+    }
+
     private func scheduleRefresh() {
-        guard layout == nil, !pins.isEmpty else { return }
+        guard !pins.isEmpty else { return }
+        let hz = refreshRate
+        if let due = cadence.notify(at: ProcessInfo.processInfo.systemUptime, hz: hz) { enqueue(at: due) }
+    }
+
+    private func enqueue(at due: TimeInterval) {
+        layout?.cancel()
         layout = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(45))
+            let delay = due - ProcessInfo.processInfo.systemUptime
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
             guard let self, !Task.isCancelled else { return }
             self.layout = nil
-            for i in self.pins.indices.reversed() {
-                guard let target = self.pins[i].target else { continue }
-                if let frame = target.currentFrame {
-                    if self.pins[i].frame != frame {
-                        self.press = nil
-                        self.pins[i].displayedAt = 0
-                        self.pins[i].frame = frame
-                    }
-                } else {
-                    self.press = nil
-                    self.pins.remove(at: i).window.close()
+            self.refresh()
+        }
+    }
+
+    private func refresh() {
+        let start = ProcessInfo.processInfo.systemUptime
+        var moved = false
+        for i in pins.indices.reversed() {
+            guard let target = pins[i].target else { continue }
+            if let frame = target.currentFrame {
+                if pins[i].frame != frame {
+                    moved = true
+                    press = nil
+                    pins[i].displayedAt = 0
+                    pins[i].frame = frame
                 }
+            } else {
+                press = nil
+                pins.remove(at: i).window.close()
             }
-            if self.pins.isEmpty { self.clear() } else { self.redraw() }
+        }
+        guard !pins.isEmpty else { clear(); return }
+        redraw()
+        let end = ProcessInfo.processInfo.systemUptime
+        let hz = refreshRate
+        if let next = cadence.finished(start: start, end: end, moved: moved, hz: hz) {
+            enqueue(at: next)
         }
     }
 
@@ -150,18 +175,32 @@ final class Marks: NSObject {
                 continue
             }
             avoid.append(position.tag)
-            if p.displayedAt > 0, pins[i].placement?.ring == position.ring, pins[i].placement?.tag == position.tag,
-               let host = p.window.contentView as? NSHostingView<GuideDrawing>, host.rootView.order == order, p.window.isVisible { continue }
-            let drawing = GuideDrawing(place: position, note: p.note, order: order, animate: pins[i].placement == nil)
+            let host = p.window.contentView as? NSHostingView<GuideDrawing>
+            let frame = flip(position.extent)
+            let same = host.map { $0.rootView.order == order && $0.rootView.note == p.note
+                && position.sameDrawing(as: $0.rootView.place) } ?? false
+            if same, p.displayedAt > 0, p.window.isVisible, p.placement?.extent == position.extent { continue }
+            press = nil
             pins[i].placement = position
-            p.window.setFrame(flip(position.extent), display: false)
-            let host = NSHostingView(rootView: drawing)
-            host.sizingOptions = []
-            p.window.contentView = host
+            if p.window.frame.size == frame.size {
+                p.window.setFrameOrigin(frame.origin)
+            } else {
+                p.window.setFrame(frame, display: false)
+            }
+            if !same {
+                let drawing = GuideDrawing(place: position, note: p.note, order: order, animate: host == nil)
+                if let host {
+                    host.rootView = drawing
+                } else {
+                    let view = NSHostingView(rootView: drawing)
+                    view.sizingOptions = []
+                    p.window.contentView = view
+                }
+            }
             #if FUYAO_DEV
             if DevScript.quiet { DevScript.park(p.window); continue }
             #endif
-            p.window.orderFrontRegardless()
+            if !p.window.isVisible { p.window.orderFrontRegardless() }
             pins[i].displayedAt = ProcessInfo.processInfo.systemUptime
         }
     }
@@ -203,6 +242,7 @@ final class Marks: NSObject {
         fade?.cancel()
         layout?.cancel()
         layout = nil
+        cadence = GuideCadence()
         pins.forEach { $0.window.close() }
         pins.removeAll()
         reserve([])
