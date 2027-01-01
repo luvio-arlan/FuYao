@@ -121,8 +121,19 @@ public enum AX {
             .compactMap { (attr(e, $0) as String?)?.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
+    @discardableResult
+    static func set(_ element: AXUIElement, _ key: CFString, _ value: CFTypeRef) -> AXError {
+        DeliveryTrace.post("ax_set")
+        return AXUIElementSetAttributeValue(element, key, value)
+    }
+
+    static func perform(_ element: AXUIElement, _ action: CFString) -> AXError {
+        DeliveryTrace.post("ax_action")
+        return AXUIElementPerformAction(element, action)
+    }
+
     static func press(_ e: AXUIElement) throws {
-        switch AXUIElementPerformAction(e, kAXPressAction as CFString) {
+        switch perform(e, kAXPressAction as CFString) {
         case .success: return
         case .apiDisabled: throw Failure.notTrusted
         default: throw Failure.refused

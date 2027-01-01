@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """FuYao Bench v0 计分脚本（仅标准库，Python 3.9+）。
 
-输入：遥测 JSONL（v1 字段见 Docs/ENGINEERING.md）。
+输入：v1 或 v2 遥测 JSONL（字段见 Docs/ENGINEERING.md）。
 输出：按类（simple / complex / long_chain）分桶的中位数与 P95、七项延迟探针、三条硬保证断言。
 
 用法：
@@ -58,15 +58,47 @@ def load(path):
                 ev = json.loads(line)
             except json.JSONDecodeError as e:
                 raise ValueError(f"line {lineno}: invalid JSON: {e}")
+            if not isinstance(ev, dict):
+                raise ValueError(f"line {lineno}: expected object")
             missing = [k for k in REQUIRED if k not in ev]
             if missing:
                 raise ValueError(f"line {lineno}: missing fields {missing}")
-            if ev["v"] != 1:
+            if type(ev["v"]) is not int or ev["v"] not in (1, 2) or events and ev["v"] != events[0]["v"]:
                 raise ValueError(f"line {lineno}: unsupported schema version {ev['v']}")
             if ev["class"] not in CLASSES:
                 raise ValueError(f"line {lineno}: unknown class {ev['class']!r}")
+            if ev["v"] == 2:
+                from trace_score import validate
+                validate(ev)
             events.append(ev)
+    if not events:
+        raise ValueError("empty telemetry")
     return events
+
+
+def check_consent(ev):
+    # Each send has its own opaque scope. A later decision cannot cover a
+    # previous send, another provider or a replay of an earlier authorization.
+    grants = {}
+    spent = set()
+    consent_seen = any(e["name"] == "consent" for e in ev)
+    for event in ev:
+        if event["name"] not in ("consent", "egress"):
+            continue
+        data = event["data"]
+        key = tuple(data.get(field) for field in ("scope_hash", "provider", "bytes_class"))
+        valid = all(isinstance(s, str) and s for s in key)
+        if event["name"] == "consent":
+            if valid and key not in spent:
+                grants[key] = event
+            continue
+        consent = grants.pop(key, None) if valid else None
+        if valid:
+            spent.add(key)
+        if not consent or consent["seq"] >= event["seq"] or consent["ts_ms"] > event["ts_ms"]:
+            consent_seen = False
+
+    return consent_seen
 
 
 def score_task(events):
@@ -168,27 +200,7 @@ def score_task(events):
     completed = bool(report) and not report["data"].get("needs_review") and not report["data"].get("failed_or_unexecuted") and not unreported
 
     egress = sum(e["data"].get("bytes", 0) for e in by_name.get("egress", []))
-    # Each send has its own opaque scope. A later decision cannot cover a
-    # previous send, another provider or a replay of an earlier authorization.
-    grants = {}
-    spent = set()
-    consent_seen = bool(by_name.get("consent"))
-    for event in ev:
-        if event["name"] not in ("consent", "egress"):
-            continue
-        data = event["data"]
-        key = tuple(data.get(field) for field in ("scope_hash", "provider", "bytes_class"))
-        valid = all(isinstance(s, str) and s for s in key)
-        if event["name"] == "consent":
-            if valid and key not in spent:
-                grants[key] = event
-            continue
-        consent = grants.pop(key, None) if valid else None
-        if valid:
-            spent.add(key)
-        if not consent or consent["seq"] >= event["seq"] or consent["ts_ms"] > event["ts_ms"]:
-            consent_seen = False
-
+    consent_seen = check_consent(ev)
     return {
         "task_id": ev[0]["task_id"] if ev else None,
         "scenario": ev[0]["scenario"] if ev else None,
@@ -216,6 +228,9 @@ def summarize(group):
 
 
 def score(events):
+    if events and events[0]["v"] == 2:
+        from trace_score import replay
+        return replay(events, check_consent, median, pct)
     tasks = {}
     for e in events:
         tasks.setdefault(e["task_id"], []).append(e)
@@ -252,23 +267,30 @@ def score(events):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="FuYao Bench v0 scorer")
+    ap = argparse.ArgumentParser(description="FuYao Bench scorer")
     ap.add_argument("--input", required=True, help="telemetry JSONL")
     ap.add_argument("--json", action="store_true", help="emit JSON only")
     args = ap.parse_args(argv)
     try:
         events = load(args.input)
+        report = score(events)
     except (OSError, ValueError) as e:
         print(f"score: {e}", file=sys.stderr)
         return 2
-    report = score(events)
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
         print(f"tasks: {report['score']['completed']}/{report['score']['tasks']} completed")
         print(f"hard guarantees: {report['hard_guarantee_status']}  {json.dumps(report['hard_guarantees'])}")
-        for c in CLASSES:
-            b = report["by_class"][c]
+        if "by_outcome" in report:
+            for outcome, measures in report["by_outcome"].items():
+                for name, values in measures.items():
+                    if values["n"]:
+                        print(f"[{outcome}] {name} {values}")
+            for task in report["tasks"]:
+                if task["incomplete"]:
+                    print(task["task_id"], "incomplete", task["incomplete"])
+        for c, b in report.get("by_class", {}).items():
             if b["tasks"] == 0:
                 continue
             print(f"\n[{c}] tasks={b['tasks']} completed={b['completed']}")
@@ -276,7 +298,7 @@ def main(argv=None):
                 v = b["probes"][p]
                 if v["n"]:
                     print(f"  {p:34s} n={v['n']:<3d} median={v['median_ms']:.1f} ms  p95={v['p95_ms']:.1f} ms")
-    return 0 if report["hard_guarantee_status"] == "pass" else 1
+    return {"pass": 0, "FAIL": 1, "incomplete": 2}[report["hard_guarantee_status"]]
 
 
 if __name__ == "__main__":

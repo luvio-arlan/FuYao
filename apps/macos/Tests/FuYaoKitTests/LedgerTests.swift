@@ -106,4 +106,82 @@ final class LedgerTests: XCTestCase {
         XCTAssertTrue(log.clearFiles())
         XCTAssertFalse(fm.fileExists(atPath: file.path) || fm.fileExists(atPath: backup.path))
     }
+
+    func testLateReceiptsStayWithOriginalRevisionAndV1StaysReadable() async throws {
+        let log = Ledger(url: file)
+        let trace = directory.appending(path: "ledger.v2.jsonl")
+        log.begin("task")
+        log.beginRevision(1, submittedAt: Ledger.now)
+        let request = log.queueRequest()
+        log.log("model_request", ["bytes": 4, "prompt": "SECRET"], request: request)
+        log.log("intent_emitted", ["action_id": "a1"])
+        log.dispatched("a1", correlation: 73)
+        log.trace("platform_submit", ["action_id": "a1"])
+        log.log("cancel_requested")
+        log.beginRevision(3, submittedAt: Ledger.now)
+        log.trace("model_end", ["status": "cancelled"], request: request)
+        log.log("platform_accepted", ["action_id": "a1"])
+        log.trace("readback_begin", ["action_id": "a1"])
+        log.trace("readback_end", ["action_id": "a1", "ms": 3])
+        log.log("observation_verified", ["action_id": "a1"])
+        log.log("goal_checked", ["evidence": "draft", "checked": 2, "total": 2, "outcome": "done"])
+        log.trace("answer_ready", ["outcome": "done"])
+        log.log("task_report", ["verified": ["a1"], "needs_review": [String](), "failed_or_unexecuted": [String]()])
+        log.trace("answer_view", ["outcome": "done"])
+        log.flush()
+        let legacy = try rows(file)
+        XCTAssertTrue(legacy.allSatisfy { $0["v"] as? Int == 1 && $0["instr_rev"] == nil })
+        XCTAssertFalse(legacy.contains { $0["name"] as? String == "model_end" })
+        let all = try rows(trace)
+        XCTAssertEqual(all.compactMap { $0["seq"] as? Int }, Array(1...17))
+        XCTAssertEqual(Set(all.compactMap { $0["session_id"] as? String }).count, 1)
+        XCTAssertEqual(all.compactMap { $0["instr_rev"] as? Int }, [1,1,1,1,1,1,1,3,1,1,1,1,1,3,3,3,3])
+        XCTAssertTrue(all.allSatisfy { $0["v"] as? Int == 2 })
+        XCTAssertEqual(all.compactMap { ($0["data"] as? [String: Any])?["corr_id"] as? Int }, Array(repeating: 73, count: 6))
+        XCTAssertEqual(all.compactMap { ($0["data"] as? [String: Any])?["request_id"] as? Int }, [1,1,1])
+        XCTAssertFalse(try String(contentsOf: trace, encoding: .utf8).contains("SECRET"))
+        XCTAssertEqual(try fm.attributesOfItem(atPath: trace.path)[.posixPermissions] as? Int, 0o600)
+        XCTAssertEqual(Set(log.recordedFiles()), [file, trace])
+        if let dest = ProcessInfo.processInfo.environment["FUYAO_TEST_TRACE"] {
+            try fm.copyItem(at: trace, to: URL(filePath: dest))
+        }
+        XCTAssertTrue(log.clearFiles())
+        XCTAssertTrue(log.recordedFiles().isEmpty)
+    }
+
+    func testTracingHonorsOptOutAndRejectsCallbacksFromAnotherTask() async throws {
+        let log = Ledger(url: file, recording: false)
+        log.begin("old")
+        log.beginRevision(1, submittedAt: Ledger.now)
+        let old = log.queueRequest()
+        log.log("intent_emitted", ["action_id": "a1"])
+        XCTAssertTrue(log.recordedFiles().isEmpty)
+        log.recording = true
+        log.begin("new")
+        log.beginRevision(1, submittedAt: Ledger.now)
+        log.trace("model_end", ["status": "ok"], request: old)
+        log.log("platform_accepted", ["action_id": "a1"])
+        log.flush()
+        let all = try rows(directory.appending(path: "ledger.v2.jsonl"))
+        XCTAssertEqual(all.compactMap { $0["name"] as? String }, ["input_submitted"])
+    }
+
+    func testPlatformTraceIsScopedToExecutionAndSeparatesKeyUp() async throws {
+        let log = Ledger(url: file)
+        log.begin("task")
+        log.beginRevision(1, submittedAt: Ledger.now)
+        log.log("intent_emitted", ["action_id": "a"])
+        log.dispatched("a", correlation: 7)
+        try await log.withDeliveryTrace("a") {
+            DeliveryTrace.post("key")
+            try Task.checkCancellation()
+            await Task.yield()
+            DeliveryTrace.post("key", release: true)
+        }
+        DeliveryTrace.post("orphan")
+        log.flush()
+        let entries = try rows(directory.appending(path: "ledger.v2.jsonl"))
+        XCTAssertEqual(entries.compactMap { $0["name"] as? String }.suffix(2), ["platform_submit", "platform_release"])
+        XCTAssertEqual(entries.count, 5)
+    }
 }

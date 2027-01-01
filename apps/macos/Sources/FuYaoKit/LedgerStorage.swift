@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Synchronization
 
@@ -11,6 +15,12 @@ struct LedgerRecord: Sendable {
     let seq: Int
     let data: [String: any Sendable]
 
+    struct Trace: Sendable {
+        let session: String
+        let revision: UInt64
+    }
+    var trace: Trace?
+    private static let traceNumbers: Set<String> = ["corr_id", "request_id", "input_ms"]
     private static let numeric: Set<String> = [
         "checked", "writes", "count", "changed", "total", "elements", "ms", "latency_ms",
         "ready_ms", "bytes", "chars", "obs_seq", "input", "cached", "output", "code",
@@ -32,7 +42,8 @@ struct LedgerRecord: Sendable {
         guard Self.symbol(name), Self.symbol(task), Self.symbol(scenario), Self.symbol(kind) else { return nil }
         var fields: [String: Any] = [:]
         for (key, value) in data {
-            if Self.numeric.contains(key), let n = value as? NSNumber, n.doubleValue.isFinite {
+            if Self.numeric.contains(key) || (trace != nil && Self.traceNumbers.contains(key)),
+               let n = value as? NSNumber, n.doubleValue.isFinite {
                 fields[key] = n
             } else if Self.symbols.contains(key), let text = value as? String, Self.symbol(text) {
                 fields[key] = text
@@ -41,8 +52,13 @@ struct LedgerRecord: Sendable {
                 fields[key] = ids
             }
         }
-        let obj: [String: Any] = ["v": 1, "task_id": task, "scenario": scenario, "class": kind,
+        var obj: [String: Any] = ["v": 1, "task_id": task, "scenario": scenario, "class": kind,
                                   "name": name, "ts_ms": time, "seq": seq, "data": fields]
+        if let trace {
+            obj["v"] = 2
+            obj["session_id"] = trace.session
+            obj["instr_rev"] = trace.revision
+        }
         return try? JSONSerialization.data(withJSONObject: obj)
     }
 }
@@ -133,7 +149,7 @@ final class LedgerStorage: Sendable {
         // One retry after moving a full file. Re-open per batch so an
         // externally removed diagnostic file never stays open indefinitely.
         for attempt in 0...1 {
-            let fd = Darwin.open(file.path, flags, 0o600)
+            let fd = open(file.path, flags, 0o600)
             guard fd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
             let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
             defer { try? handle.close() }

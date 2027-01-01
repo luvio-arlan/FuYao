@@ -382,6 +382,7 @@ public final class TaskEngine {
     // MARK: 输入
 
     public func submit(_ text: String, source: String = "keyboard") {
+        let submittedAt = Ledger.now
         var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         cancelDelivery()
@@ -501,7 +502,7 @@ public final class TaskEngine {
         before?.cancel()
         interruptHands()
         phase = .idle
-        begin(text, source: source)
+        begin(text, source: source, submittedAt: submittedAt)
         (answer, question, recalled, route) = (nil, nil, nil, .none)
         if interaction == .ask, let value = instruction.answer {
             // A local calculation is a complete, read-only turn. No old
@@ -806,6 +807,7 @@ public final class TaskEngine {
         (materials, steps, transcript, notice, report, taskId, turn) = ([], [], "", nil, nil, nil, 0)
         context.chosen = []
         checkingStop = nil
+        ledger.endTask()
         dispatches = [:]
         executing.removeAll()
         pendingVersions.removeAll()
@@ -851,6 +853,7 @@ public final class TaskEngine {
     public func stop() { halt(.stop) }
 
     private func halt(_ reason: Interruption) {
+        ledger.trace("stop_input", ["source": reason == .takeover ? "takeover" : "stop"])
         ahead.drop()
         actuator.gaze.linger()
         reportReading = nil
@@ -864,6 +867,7 @@ public final class TaskEngine {
         clearNumbers()
         interruptHands()
         stops += 1
+        ledger.trace("control_frozen")
         pilot?.cancel()
         cancelLocalReply()
         reply(.no)
@@ -896,6 +900,7 @@ public final class TaskEngine {
     public func answer(_ approve: Bool) {
         guard let c = confirmation, let taskId else { return }
         confirmation = nil
+        ledger.trace("wait_end", ["action_id": c.core.actionId])
         let same = approvalChecks[c.core.actionId]?.matches() ?? true
         send([
             "type": "confirmReply", "taskId": taskId, "actionId": c.core.actionId, "confirmHash": c.core.hash,
@@ -1241,7 +1246,7 @@ public final class TaskEngine {
 
     // MARK: 与核心往来
 
-    func begin(_ text: String, source: String, newTurn: Bool = true) {
+    func begin(_ text: String, source: String, newTurn: Bool = true, submittedAt: Double = Ledger.now) {
         if newTurn {
             rememberTurn()
             turnText = text
@@ -1269,7 +1274,7 @@ public final class TaskEngine {
             confirmation = nil
         }
         ledger.log("transcript_final", ["stable": true, "chars": text.count])
-        send(["type": "userInput", "taskId": taskId!, "input": ["text": text, "source": source, "ts": UInt64(Ledger.now)]])
+        send(["type": "userInput", "taskId": taskId!, "input": ["text": text, "source": source, "ts": UInt64(Ledger.now)]], submittedAt: submittedAt)
         // 有动作在途时不推泛用观察，避免拿不相干的画面去核验它们。
         if obsSeq == 0 || !acting {
             obsSeq += 1
@@ -1327,9 +1332,14 @@ public final class TaskEngine {
         send(["type": "claim", "taskId": taskId, "instrRev": rev, "ts": UInt64(Ledger.now)])
     }
 
-    func send(_ event: [String: Any]) {
+    func send(_ event: [String: Any], submittedAt: Double? = nil) {
         do {
-            for c in try core.submit(event) { handle(c) }
+            for c in try core.submit(event) {
+                if let submittedAt, case .revision(let id) = c {
+                    ledger.beginRevision(id, submittedAt: submittedAt)
+                }
+                handle(c)
+            }
             persist()
         } catch {
             notice = Notice(kind: .attention, text: L("这一步没有通过检查：\(error.localizedDescription)", "Couldn’t run this step. \(error.localizedDescription)"))
@@ -1389,6 +1399,7 @@ public final class TaskEngine {
             }
             let loss = risk[s.id] == "destructive" || s.verb == "trash"
             let sole = s.verb == "trash" && materials.count == 1 ? materials[0].name : nil
+            ledger.trace("wait_begin", ["action_id": c.actionId])
             confirmation = Confirmation(
                 title: sole.map { L("把「\($0)」移到废纸篓？", "Move “\($0)” to the Trash?") } ?? s.title + L("？", "?"),
                 detail: s.verb == "trash" ? L("可从废纸篓恢复。", "You can recover these files from the Trash.")
@@ -1400,7 +1411,7 @@ public final class TaskEngine {
         case .dispatch(let d):
             dispatches[d.actionId] = d
             edit(d.actionId) { $0.status = .running; $0.began = Ledger.now }
-            ledger.log("action_dispatched", ["action_id": d.actionId])
+            ledger.dispatched(d.actionId, correlation: d.corrId)
             executing[d.actionId] = Task { [weak self, stops] in await self?.execute(d, stops) }
         case .timer(let id, let at):
             let task = taskId
@@ -1414,6 +1425,9 @@ public final class TaskEngine {
             settle(s)
             announceReportIfReady()
         case .report(let r):
+            for item in r.needsReview where item.detail == "timeout" && item.reasonCode == "cancelled" {
+                ledger.trace("cancelled_timeout", ["action_id": item.actionId])
+            }
             var assessed = r
             assessed.goalVerified = goalVerified
             report = assessed
@@ -1522,7 +1536,9 @@ public final class TaskEngine {
         do {
             guard epoch == stops, !Task.isCancelled else { throw CancellationError() }
             defer { actuator.giveBack() }
-            let out = try await actuator.perform(d, approval: approvalChecks[d.actionId])
+            let out = try await ledger.withDeliveryTrace(d.actionId) {
+                try await actuator.perform(d, approval: approvalChecks[d.actionId])
+            }
             receipt["status"] = "accepted"
             receipt["undoKind"] = out.undoKind
             if let n = out.detail { edit(d.actionId) { $0.note = n } }
@@ -1555,7 +1571,9 @@ public final class TaskEngine {
         let goal = EffectID.pairs(in: d.expectedEffect)
         let instant = d.verb == "read" || d.verb == "save"
         while task == taskId, steps.first(where: { $0.id == d.actionId })?.status == .running {
+            ledger.trace("readback_begin", ["action_id": d.actionId])
             let seen = await actuator.evidence(for: d)
+            ledger.trace("readback_end", ["action_id": d.actionId])
             guard task == taskId, steps.first(where: { $0.id == d.actionId })?.status == .running else { return }
             if instant || (!goal.isEmpty && goal.allSatisfy { seen[$0.0] == $0.1 }) {
                 obsSeq += 1

@@ -3,7 +3,7 @@ import AppKit
 /// 执行面：把已过闸的派发变成系统动作，并回读证据。不判断该不该做，那是核心的事。
 @MainActor
 public final class Actuator {
-    public struct Outcome {
+    public struct Outcome: Sendable {
         /// 平台能给出的撤销方式；nil 表示无法撤销。
         var undoKind: String?
         var detail: String?
@@ -113,12 +113,13 @@ public final class Actuator {
         guard approval?.matches() != false else { throw AX.Failure.changed }
         switch d.verb {
         case "read":
-            return Outcome()
+            return Outcome(way: "read")
         case "open_app":
             guard let id = d.target.appId, let app = apps[id] else { throw AX.Failure.notFound(d.target.label ?? L("应用", "app")) }
             let wasRunning = Self.running(id) != nil
             let conf = NSWorkspace.OpenConfiguration()
             conf.activates = true
+            DeliveryTrace.post("open")
             _ = try await NSWorkspace.shared.openApplication(at: app.url, configuration: conf)
             if wasRunning { return Outcome(detail: L("本来就开着", "Already open")) }
             before[d.actionId] = .launched(id)
@@ -128,15 +129,21 @@ public final class Actuator {
             // 还在启动的应用会漏掉退出请求，等它起来再说。
             for _ in 0..<60 where !app.isFinishedLaunching && !app.isTerminated { try await Task.sleep(for: .milliseconds(50)) }
             try Task.checkCancellation()
-            guard app.isTerminated || app.terminate() else { throw AX.Failure.refused }
+            let already = app.isTerminated
+            if !already {
+                DeliveryTrace.post("terminate")
+                guard app.terminate() else { throw AX.Failure.refused }
+            }
             before[d.actionId] = .quit(id)
-            return Outcome(undoKind: apps[id] == nil ? nil : "open_app")
+            return Outcome(undoKind: apps[id] == nil ? nil : "open_app", way: already ? "there" : "")
         case "launch_url":
             guard let url = URL(string: d.target.ref ?? "") else { throw AX.Failure.refused }
             let conf = NSWorkspace.OpenConfiguration()
             if let id = d.target.appId, let app = apps[id] {
+                DeliveryTrace.post("open")
                 _ = try await NSWorkspace.shared.open([url], withApplicationAt: app.url, configuration: conf)
             } else {
+                DeliveryTrace.post("open")
                 _ = try await NSWorkspace.shared.open(url, configuration: conf)
             }
             return Outcome()
@@ -151,6 +158,7 @@ public final class Actuator {
             do { old = try MaterialFile.read(url, limit: 64_000_000) }
             catch CocoaError.fileReadNoSuchFile { old = nil }
             guard originals.removeValue(forKey: d.actionId) == (old.map(MaterialFile.hash) ?? "absent") else { throw AX.Failure.changed }
+            DeliveryTrace.post("save")
             try data.write(to: url, options: old == nil ? [.withoutOverwriting] : [.atomic])
             files[d.actionId] = MaterialFile.hash(data)
             before[d.actionId] = old.map { .replaced(url, $0) } ?? .created(url)
@@ -166,6 +174,7 @@ public final class Actuator {
                     let u = file.url
                     guard MaterialFile.hashOnDisk(u.path) == file.sha256 else { throw AX.Failure.changed }
                     var to: NSURL?
+                    DeliveryTrace.post("trash")
                     try FileManager.default.trashItem(at: u, resultingItemURL: &to)
                     started.insert(d.actionId)
                     guard let to else { throw AX.Failure.changed }
@@ -203,16 +212,20 @@ public final class Actuator {
         }
         switch b {
         case .launched(let app):
+            DeliveryTrace.post("terminate")
             guard Self.running(app)?.terminate() == true else { throw AX.Failure.refused }
         case .quit(let id):
             guard let app = apps[id] else { throw AX.Failure.notFound(L("应用", "app")) }
+            DeliveryTrace.post("open")
             _ = try await NSWorkspace.shared.openApplication(at: app.url, configuration: .init())
             back[d.actionId] = { Self.running(id) != nil }
         case .created(let url):
             guard MaterialFile.hashOnDisk(url.path) == files[step] else { throw AX.Failure.changed }
+            DeliveryTrace.post("trash")
             try FileManager.default.trashItem(at: url, resultingItemURL: nil)
         case .replaced(let url, let data):
             guard MaterialFile.hashOnDisk(url.path) == files[step] else { throw AX.Failure.changed }
+            DeliveryTrace.post("save")
             try data.write(to: url, options: .atomic)
         case .trashed(let pairs):
             guard let plan = fileEffects[d.actionId], plan.expected.count == pairs.count,
@@ -221,6 +234,7 @@ public final class Actuator {
                         MaterialFile.hashOnDisk(pair.1.path) == expected.1
                   }) else { throw AX.Failure.changed }
             for (from, to) in pairs {
+                DeliveryTrace.post("restore")
                 try FileManager.default.moveItem(at: to, to: from)
                 started.insert(d.actionId)
             }
@@ -231,7 +245,7 @@ public final class Actuator {
             guard canRestoreField(step), let e = edit.element, let old = edit.initialValue else { throw AX.Failure.changed }
             try await focusField(e, in: edit.window) { self.canRestoreField(step) }
             try Task.checkCancellation()
-            guard AXUIElementSetAttributeValue(e, kAXValueAttribute as CFString, old as CFString) == .success else { throw AX.Failure.refused }
+            guard AX.set(e, kAXValueAttribute as CFString, old as CFString) == .success else { throw AX.Failure.refused }
             back[d.actionId] = {
                 edit.sameControl() && !AX.protected(e) && AX.attr(e, kAXValueAttribute) as String? == old
             }
@@ -302,7 +316,7 @@ public final class Actuator {
                 // Select exactly this row. A double click can open a document
                 // or rename it. Neither is a valid fallback for selection.
                 if was { return Outcome(detail: L("本来就在这里", "Already here"), way: "there") }
-                let result = AXUIElementSetAttributeValue(hit, kAXSelectedAttribute as CFString, kCFBooleanTrue)
+                let result = AX.set(hit, kAXSelectedAttribute as CFString, kCFBooleanTrue)
                 guard result == .success || result == .cannotComplete else { throw AX.Failure.refused }
                 started.insert(d.actionId)
                 return Outcome(way: "select")
@@ -315,7 +329,7 @@ public final class Actuator {
             if Self.right(d) {
                 // 控件自己会打开菜单，就不用动鼠标。菜单开着的时候它常常来不及回话，所以超时也算交代下去了。
                 if Scan.actions(hit).contains(kAXShowMenuAction) {
-                    let said = AXUIElementPerformAction(hit, kAXShowMenuAction as CFString)
+                    let said = AX.perform(hit, kAXShowMenuAction as CFString)
                     if said == .success || said == .cannotComplete { return Outcome(way: "menu") }
                 }
                 guard try await front(hit, pid), binding.current(), approval?.matches() != false else { throw AX.Failure.changed }
@@ -350,7 +364,7 @@ public final class Actuator {
                 bars[d.actionId] = (s, v, s.place)
                 let step = switch d.params["amount"] { case "end": 1.0; case "little": 0.05; default: 0.2 }
                 let to = min(1, max(0, v + (up ? -step : step)))
-                guard AXUIElementSetAttributeValue(s.bar, kAXValueAttribute as CFString, to as CFNumber) == .success else { throw AX.Failure.refused }
+                guard AX.set(s.bar, kAXValueAttribute as CFString, to as CFNumber) == .success else { throw AX.Failure.refused }
             } else {
                 // 网页没有可写的滚动条，把滚轮事件投给它自己。
                 guard let f = end.map({ CGRect(origin: $0.point, size: .zero) }) ?? (into == nil ? nil : binding.displayFrame) ?? AX.window(pid).flatMap(AX.frame) else { throw AX.Failure.notFound(L("可滚动的区域", "scrollable area")) }
@@ -395,7 +409,7 @@ public final class Actuator {
         guard let app = lender else { return }
         lender = nil
         guard !app.isTerminated else { return }
-        AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        AX.set(AXUIElementCreateApplication(app.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
     }
 
     /// 没有键盘焦点的窗口会把第一下点击当成「唤到前面」吞掉，所以先让它接过键盘，等不到就不点。按键没有这个问题。
@@ -409,8 +423,8 @@ public final class Actuator {
         let other = NSWorkspace.shared.frontmostApplication
         try await Hands.rest()
         if let other, other.processIdentifier != pid, other.processIdentifier != getpid(), Hands.quiet < 4 { lender = other }
-        AXUIElementSetAttributeValue(w, kAXMainAttribute as CFString, kCFBooleanTrue)
-        AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        AX.set(w, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AX.set(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         for _ in 0..<30 {
             try await Task.sleep(for: .milliseconds(20))
             if ready() { return true }
@@ -441,7 +455,7 @@ public final class Actuator {
         }
         if Scan.editable.contains(role) {
             if was { return "there" }
-            AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            AX.set(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             for _ in 0..<6 {
                 if Self.reached(e) { return "focus" }
                 try await Task.sleep(for: .milliseconds(20))
@@ -449,7 +463,7 @@ public final class Actuator {
             guard try await poke() else { throw AX.Failure.refused }
             return "point"
         }
-        switch AXUIElementPerformAction(e, kAXPressAction as CFString) {
+        switch AX.perform(e, kAXPressAction as CFString) {
         case .success:
             // 有的应用（多是网页壳）说按下了，其实没反应。界面确实没动、又只是切换去处的，换成真正的点击再来一次。
             // 本来就选着的不再点第二下：访达会当成要改名。
@@ -463,7 +477,7 @@ public final class Actuator {
         case .invalidUIElement: throw AX.Failure.notFound(L("这个控件（它刚刚消失了）", "the control that just disappeared"))
         default: break
         }
-        if AXUIElementSetAttributeValue(e, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success {
+        if AX.set(e, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success {
             // 收下了「选中」，不等于应用跟着换了内容；没动静就补一次真正的点击。
             if was { return "select" }
             started.insert(id)
@@ -495,7 +509,7 @@ public final class Actuator {
         }
         guard !focused() else { return }
         try Task.checkCancellation()
-        let result = AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        let result = AX.set(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         guard binding != nil || result == .success || result == .cannotComplete else { throw AX.Failure.refused }
         for _ in 0..<8 where !focused() {
             try await Task.sleep(for: .milliseconds(12))
@@ -534,7 +548,7 @@ public final class Actuator {
         before[d.actionId] = .text(binding)
         typed[d.actionId] = (e, old, wanted)
         let key = replace ? kAXValueAttribute : kAXSelectedTextAttribute
-        let result = AXUIElementSetAttributeValue(e, key as CFString, text as CFString)
+        let result = AX.set(e, key as CFString, text as CFString)
         // A timeout may mean that the app is still processing the first event. Never type twice.
         if result == .cannotComplete { return Outcome(undoKind: "restore_text", way: "ax?") }
         for _ in 0..<8 {
@@ -544,7 +558,7 @@ public final class Actuator {
         guard AX.attr(e, kAXValueAttribute) as String? == old else { return Outcome(undoKind: "restore_text", way: "ax?") }
         try Task.checkCancellation()
         // 有的自绘输入框不理会「在光标处插入」，只认整栏写入。写完应该是什么样说得清，才这样写。
-        if !replace, let wanted, binding.current(), AXUIElementSetAttributeValue(e, kAXValueAttribute as CFString, wanted as CFString) == .success {
+        if !replace, let wanted, binding.current(), AX.set(e, kAXValueAttribute as CFString, wanted as CFString) == .success {
             for _ in 0..<8 {
                 if wrote(d) { return Outcome(undoKind: "restore_text", way: "ax-whole") }
                 try await Task.sleep(for: .milliseconds(15))

@@ -62,9 +62,9 @@ enum WindowLayout: String {
         var size = r.size, origin = r.origin
         guard let s = AXValueCreate(.cgSize, &size), let p = AXValueCreate(.cgPoint, &origin) else { return false }
         // 先挪再改再挪：靠着屏幕边时，先改大小会被系统截短。
-        let a = AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, p)
-        let b = AXUIElementSetAttributeValue(w, kAXSizeAttribute as CFString, s)
-        AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, p)
+        let a = AX.set(w, kAXPositionAttribute as CFString, p)
+        let b = AX.set(w, kAXSizeAttribute as CFString, s)
+        AX.set(w, kAXPositionAttribute as CFString, p)
         return a == .success || b == .success
     }
 }
@@ -76,7 +76,7 @@ extension Actuator {
         guard AX.may(app.bundleIdentifier) else { throw AX.Failure.notTrusted }
         guard let w = AX.window(app.processIdentifier) else { throw AX.Failure.noWindow }
         if AX.attr(w, "AXFullScreen") as Bool? == true {
-            AXUIElementSetAttributeValue(w, "AXFullScreen" as CFString, kCFBooleanFalse)
+            AX.set(w, "AXFullScreen" as CFString, kCFBooleanFalse)
             try await Task.sleep(for: .milliseconds(900))
         }
         guard let old = AX.frame(w), let area = WindowLayout.area(around: old) else { throw AX.Failure.noWindow }

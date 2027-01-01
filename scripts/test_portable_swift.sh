@@ -18,6 +18,18 @@ let package = Package(name: "Portable", targets: [
 ])
 EOF
 cp -R Sources/CoreFFI "$dir/Sources/"
-cp Sources/FuYaoKit/{CompletionGoal,Language,Skills,Interaction,RustCore}.swift "$dir/Sources/FuYaoKit/"
-cp Tests/FuYaoKitTests/CompletionGoalTests.swift "$dir/Tests/FuYaoKitTests/"
+cp Sources/FuYaoKit/{CompletionGoal,Language,Skills,Interaction,RustCore,Ledger,LedgerStorage}.swift "$dir/Sources/FuYaoKit/"
+cp Tests/FuYaoKitTests/{CompletionGoalTests,LedgerTests}.swift "$dir/Tests/FuYaoKitTests/"
+export FUYAO_TEST_TRACE="$dir/activity.v2.jsonl"
 swift test --package-path "$dir" -Xlinker "$CARGO_TARGET_DIR/debug/libfuyaffi.a" "$@"
+if [[ -f "$FUYAO_TEST_TRACE" ]]; then
+    python3 -B ../../scripts/score.py --input "$FUYAO_TEST_TRACE" --json > "$dir/replay.json"
+    python3 -B - "$dir/replay.json" <<'PYCODE'
+import json, sys
+with open(sys.argv[1], encoding="utf8") as f:
+    r = json.load(f)
+if r["score"] != dict(tasks=1, completed=1, revisions=2, verified_revisions=1):
+    raise SystemExit(f"unexpected v2 replay {r['score']}")
+print("Swift → Python · v2 replay checked")
+PYCODE
+fi

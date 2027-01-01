@@ -493,6 +493,7 @@ extension TaskEngine {
                                         "total": verdict.check.matched + verdict.check.missing, "outcome": verdict.outcome.rawValue])
             discardModelClaim()
             answer = Answer(text: verdict.text, outcome: verdict.outcome, unverified: verdict.unverified, model: p.short)
+            ledger.trace("answer_ready", ["outcome": verdict.outcome.rawValue])
             if record.spoken, micLive { voice.say(verdict.text) }
             return
         }
@@ -548,6 +549,7 @@ extension TaskEngine {
             },
             canAskWithoutContext: canAskWithoutContext && !scope.isDisjoint(with: ["screen", "files", "notes", "history"]), history: scope.contains("history"), preview: nextImage
         )
+        ledger.trace("wait_begin")
         let a = await withCheckedContinuation { consentReply = $0 }
         consent = nil
         nextImage = nil
@@ -569,6 +571,7 @@ extension TaskEngine {
     /// 用户对外发许可的回答。
     public func reply(_ a: ConsentAnswer) {
         guard let c = consentReply else { return }
+        ledger.trace("wait_end")
         consentReply = nil
         // 附件和搜索每次另说。窗口画面可以一并许可，但要用户在那张卡上亲手选。
         let image = consent?.image == true, onceOnly = consent?.search != nil || consent?.files.isEmpty == false
@@ -597,10 +600,18 @@ extension TaskEngine {
             basis = seenShot.map { Basis($0, seenWords, pictured: seenFrame != nil) }
             let r = try brain.call("request")
             guard let body = r["body"] as? String else { throw LocalIssue.invalid }
+            let request = ledger.queueRequest()
+            var ended = false
+            func end(_ status: String) {
+                guard !ended else { return }
+                ended = true
+                ledger.trace("model_end", ["status": status], request: request)
+            }
+            defer { end(Task.isCancelled ? "cancelled" : "error") }
             let response: LocalRunner.Stream
             if let early = ahead.take(p, body) {
                 response = early
-                ledger.log("model_ahead_used")
+                ledger.log("model_ahead_used", request: request)
             } else {
                 let transmission = try modelTransmission(p, request: r)
                 response = try await models.response(p, request: r, body: Data(body.utf8), refresh: stale) { bytes in
@@ -614,7 +625,7 @@ extension TaskEngine {
             var pendingSummary = ""
             var tooLong = false
             if !web { answer = holdText ? nil : Answer(text: "", model: p.short) }
-            ledger.log("model_request", ["bytes": body.utf8.count, "local": p.local])
+            ledger.log("model_request", ["bytes": body.utf8.count, "local": p.local], request: request)
 
             let requestBegan = Ledger.now
             var received = false
@@ -626,7 +637,7 @@ extension TaskEngine {
                 guard !Task.isCancelled, revision == rev, taskId == task, stops == epoch else { return }
                 switch e["type"] as? String {
                 case "text":
-                    if !spoke { ledger.log("model_first_text", ["latency_ms": Ledger.now - requestBegan]) }
+                    if !spoke { ledger.log("model_first_text", ["latency_ms": Ledger.now - requestBegan], request: request) }
                     spoke = true
                     let fragment = e["text"] as? String ?? ""
                     if web {
@@ -645,7 +656,7 @@ extension TaskEngine {
                     }
                 case "step":
                     let call = e["call"] as? Int ?? 0
-                    if first < 0 { first = call; ledger.log("model_first_step", ["latency_ms": Ledger.now - requestBegan]) }
+                    if first < 0 { first = call; ledger.log("model_first_step", ["latency_ms": Ledger.now - requestBegan], request: request) }
                     guard interaction == .auto, !textOnly, materials.isEmpty, call == first, e["early"] as? Bool == true, e["index"] as? Int == count, let step = e["step"] as? [String: Any],
                           count < (step["do"] as? String == "draw" ? 48 : 8) else { return }
                     count += 1
@@ -662,7 +673,7 @@ extension TaskEngine {
                 case "usage":
                     ledger.log("model_usage", ["input": e["input"] as? UInt64 ?? 0,
                                                "cached": e["cached"] as? UInt64 ?? 0,
-                                               "output": e["output"] as? UInt64 ?? 0])
+                                               "output": e["output"] as? UInt64 ?? 0], request: request)
                 case "end":
                     broken = e["stop"] as? String == "broken" ? e["why"] as? String ?? L("回答到一半断了，再说一次试试。", "The reply was interrupted.") : nil
                 default: break
@@ -681,7 +692,8 @@ extension TaskEngine {
                 queue?.cancel()
                 try Task.checkCancellation()
                 let code = (error as? URLError)?.code.rawValue ?? -1
-                ledger.log("model_transport_error", ["code": code, "started": received, "ms": Ledger.now - requestBegan])
+                ledger.log("model_transport_error", ["code": code, "started": received, "ms": Ledger.now - requestBegan], request: request)
+                end("error")
                 if p.onDevice { throw error }
                 if Link.retryStartup(error, local: p.local, started: received, retries: tries) {
                     tries += 1
@@ -697,9 +709,16 @@ extension TaskEngine {
                 let f = try brain.call("finish")
                 (f["events"] as? [[String: Any]] ?? []).forEach(on)
                 out.calls = f["calls"] as? [[String: Any]] ?? []
-                if !out.calls.isEmpty, first < 0, !spoke {
-                    ledger.log("model_first_tool", ["latency_ms": Ledger.now - requestBegan])
+                if first < 0, out.calls.contains(where: { call in
+                    guard call["name"] as? String == "act", let input = call["input"] as? [String: Any] else { return false }
+                    return (input["steps"] as? [[String: Any]])?.isEmpty == false
+                }) {
+                    ledger.trace("model_first_step", request: request)
                 }
+                if !out.calls.isEmpty, first < 0, !spoke {
+                    ledger.log("model_first_tool", ["latency_ms": Ledger.now - requestBegan], request: request)
+                }
+                end(broken == nil ? "ok" : "error")
                 out.early = await queue?.value ?? []
                 try Task.checkCancellation()
                 out.earlyCall = out.calls.firstIndex { $0["name"] as? String == "act" } ?? -1
@@ -708,6 +727,7 @@ extension TaskEngine {
                     return out
                 }
             }
+            end("error")
             var why = broken ?? "", again = broken != nil && out.early.isEmpty && !spoke
             if status != 200 {
                 if p.plan, status == 429, let root = try? JSONSerialization.jsonObject(with: failure) as? [String: Any],
@@ -758,6 +778,7 @@ extension TaskEngine {
                 onScreen = prepared.names
                 actuator.rest = (app.processIdentifier, prepared.baseline)
             }
+            if fork == nil { ledger.trace("observation_ready", ["elements": shot.elements.count, "ms": shot.ms]) }
             ledger.log("screen_read", ["elements": shot.elements.count, "ms": shot.ms, "partial": shot.partial])
             let empty = shot.elements.count < 2, waited = Ledger.now - begun
             if waited > (empty ? 1500 : 800) { break }
@@ -1379,6 +1400,7 @@ extension TaskEngine {
                 voice.say(L("将用\(settings.provider.title)搜索。请说确认、仅搜索或取消。",
                             "Search with \(settings.provider.title)? Say confirm, search only, or cancel."))
             }
+            ledger.trace("wait_begin")
             let choice = await withCheckedContinuation { consentReply = $0 }
             consent = nil
             try Task.checkCancellation()

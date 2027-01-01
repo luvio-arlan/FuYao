@@ -36,25 +36,26 @@ public enum Keys {
         return (CGKeyCode(code), flags)
     }
 
-    private static func post(_ code: CGKeyCode, _ flags: CGEventFlags, _ pid: pid_t, text: [UniChar]? = nil) {
+    @MainActor private static func post(_ code: CGKeyCode, _ flags: CGEventFlags, _ pid: pid_t, text: [UniChar]? = nil) {
         let src = CGEventSource(stateID: .privateState)
         src?.userData = mine
         for down in [true, false] {
             guard let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down) else { continue }
             e.flags = flags
             if let text { text.withUnsafeBufferPointer { e.keyboardSetUnicodeString(stringLength: $0.count, unicodeString: $0.baseAddress) } }
+            DeliveryTrace.post("key", release: !down)
             e.postToPid(pid)
         }
     }
 
-    static func press(_ s: String, pid: pid_t) -> Bool {
+    @MainActor static func press(_ s: String, pid: pid_t) -> Bool {
         guard let k = parse(s) else { return false }
         post(k.code, k.flags, pid)
         return true
     }
 
     /// 按住一段时间再松开。中途叫停也一定松手，不会把键卡在按下的状态。
-    static func press(_ s: String, hold: Int?, pid: pid_t) async throws -> Bool {
+    @MainActor static func press(_ s: String, hold: Int?, pid: pid_t) async throws -> Bool {
         guard let hold else { return press(s, pid: pid) }
         guard let k = parse(s) else { return false }
         let src = CGEventSource(stateID: .privateState)
@@ -63,6 +64,7 @@ public enum Keys {
             guard let e = CGEvent(keyboardEventSource: src, virtualKey: k.code, keyDown: down) else { return }
             e.flags = k.flags
             e.setIntegerValueField(.keyboardEventAutorepeat, value: again ? 1 : 0)
+            DeliveryTrace.post("key", release: !down)
             e.postToPid(pid)
         }
         send(true)
@@ -123,14 +125,14 @@ public enum Keys {
     }
 
     /// 控件不支持「按下」时的退路：把点击投给应用自己，屏幕上的光标不动。
-    static func click(_ p: CGPoint, pid: pid_t, expecting windowID: CGWindowID? = nil, times: Int = 1, right: Bool = false) -> Bool {
+    @MainActor static func click(_ p: CGPoint, pid: pid_t, expecting windowID: CGWindowID? = nil, times: Int = 1, right: Bool = false) -> Bool {
         guard let w = window(at: p, pid: pid), windowID.map({ Int($0) == w.id }) ?? true else { return false }
         return (1...max(1, min(2, times))).allSatisfy { touch(true, p, w, pid, nth: $0, right: right) && touch(false, p, w, pid, nth: $0, right: right) }
     }
 
     /// 从一处拖到另一处。拖文件、拖滑块时，系统跟的是真的光标，所以借用一下，放下就还回原处。
     /// 两头有一头被别的窗口盖着，就不碰光标，只把拖动交给应用自己。中途叫停，回到起点再松手，什么都不会落下。
-    static func drag(from a: CGPoint, to b: CGPoint, pid: pid_t) async throws -> Bool {
+    @MainActor static func drag(from a: CGPoint, to b: CGPoint, pid: pid_t) async throws -> Bool {
         guard let w = await MainActor.run(body: { window(at: b, pid: pid) == nil ? nil : window(at: a, pid: pid) }) else { return false }
         let real = pid != ProcessInfo.processInfo.processIdentifier && owner(at: a) == pid && owner(at: b) == pid
         let home = CGEvent(source: nil)?.location
@@ -138,6 +140,7 @@ public enum Keys {
             guard let e = CGEvent(mouseEventSource: CGEventSource(stateID: .privateState), mouseType: type, mouseCursorPosition: p, mouseButton: .left) else { return false }
             if type != .mouseMoved { e.setIntegerValueField(.mouseEventClickState, value: 1) }
             e.setIntegerValueField(.eventSourceUserData, value: mine)
+            DeliveryTrace.post("drag", release: type == .leftMouseUp)
             if real { e.post(tap: .cghidEventTap) } else { aim(e, w, p); e.postToPid(pid) }
             return true
         }
@@ -175,14 +178,14 @@ public enum Keys {
     }
 
     /// 按住一段时间再松开。
-    static func click(_ p: CGPoint, hold: Int, pid: pid_t) async throws -> Bool {
+    @MainActor static func click(_ p: CGPoint, hold: Int, pid: pid_t) async throws -> Bool {
         guard let w = await MainActor.run(body: { window(at: p, pid: pid) }), touch(true, p, w, pid) else { return false }
         defer { _ = touch(false, p, w, pid) }
         try await Task.sleep(for: .milliseconds(hold))
         return true
     }
 
-    private static func touch(_ down: Bool, _ p: CGPoint, _ w: (id: Int, frame: CGRect), _ pid: pid_t, nth: Int = 1, right: Bool = false) -> Bool {
+    @MainActor private static func touch(_ down: Bool, _ p: CGPoint, _ w: (id: Int, frame: CGRect), _ pid: pid_t, nth: Int = 1, right: Bool = false) -> Bool {
         let e: CGEvent?
         if place != nil {
             e = CGEvent(mouseEventSource: CGEventSource(stateID: .privateState), mouseType: right ? (down ? .rightMouseDown : .rightMouseUp) : down ? .leftMouseDown : .leftMouseUp, mouseCursorPosition: p, mouseButton: right ? .right : .left)
@@ -194,14 +197,16 @@ public enum Keys {
         }
         guard let e else { return false }
         aim(e, w, p)
+        DeliveryTrace.post("click", release: !down)
         e.postToPid(pid)
         return true
     }
 
-    static func wheel(_ lines: Int32, across: Bool = false, at p: CGPoint, pid: pid_t) -> Bool {
+    @MainActor static func wheel(_ lines: Int32, across: Bool = false, at p: CGPoint, pid: pid_t) -> Bool {
         guard place != nil, let w = window(at: p, pid: pid), let e = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: across ? 0 : lines, wheel2: across ? lines : 0, wheel3: 0) else { return false }
         e.location = p
         aim(e, w, p)
+        DeliveryTrace.post("wheel")
         e.postToPid(pid)
         return true
     }

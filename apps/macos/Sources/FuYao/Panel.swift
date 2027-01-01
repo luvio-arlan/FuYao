@@ -391,6 +391,13 @@ struct SayingView: View {
             }
         }
         .animation(.swift, value: engine.phase)
+        // The answer view has been mounted/updated. This is not a display
+        // refresh timestamp or proof that a person saw the conclusion.
+        .onChange(of: engine.report?.goalVerified == nil ? nil : engine.turn, initial: true) { _, turn in
+            if turn != nil, let a = engine.answer, !a.text.isEmpty, a.outcome != .saying {
+                engine.ledger.answerView(a.outcome)
+            }
+        }
     }
 
     private var waiting: String? {

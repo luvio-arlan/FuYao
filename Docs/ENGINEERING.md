@@ -127,6 +127,37 @@ python3 scripts/score.py --input fixtures/bench_v0/telemetry.example.jsonl --jso
 - 同一任务可能有多轮输入。只看首次取消和首次报告，可能误判改口后的合法动作。空报告也可能算完成。独立核对目标应用或产物，才能判断任务是否成功。
 - 当前回读路径连续记录 `perception_event` 和 `context_ingested`，两行之差无法估算读屏、OCR 或模型处理时间。合成样例里的事件和字段也不保证在应用日志中出现。
 
+## 按修订回放 v2
+
+启用同一个诊断开关后，[Ledger](../apps/macos/Sources/FuYaoKit/Ledger.swift) 另存 `activity.v2.jsonl`，轮换文件为 `activity.v2.previous.jsonl`。两个版本各保留最近两份，每份最多 4 MiB。关闭时不写。设置中的显示与清除同时处理两个版本。只用允许列表里的数字和符号，不保存指令、标题、网址或模型正文。
+
+v2 沿用 v1 的基础字段，加上本次进程中账本的随机 `session_id` 与核心的 `instr_rev`。时间为单调毫秒。`seq` 从每个任务的 1 开始。以会话、任务、修订、动作和 `data.corr_id` 归属回执。取消令旧修订失效，不把取消本身算成一次输入。报告的三栏在同一任务内累计。回放在每份报告出现时查当时已有的证据。
+
+| 事件 | 实际边界 |
+| --- | --- |
+| `input_submitted` | 输入入口时刻为 `data.input_ms`，Rust 返回修订时记录。语音这里只到文字进入宿主，未测人声真正结束 |
+| `observation_ready` | 已把窗口观察交给决策器。采样年龄须另看对象原始时间 |
+| `model_queued / model_request / model_first_step / model_end` | 调用准备、拿到流、解码出完整动作、解码结束或出错。每次重试有独立 `request_id`。动作队列可以先于解码结束启动 |
+| `action_dispatched / platform_submit / platform_release` | 核心通过、宿主调用平台 API 前、配对释放前。一次派发可能多次调用。平台接受时间取执行器返回，不能推断对方应用收到事件的时刻 |
+| `readback_begin / readback_end / observation_verified` | 每次执行器回读的真实区间与核心核验，读不到与未读有别 |
+| `stop_input / control_frozen` | 宿主进入停止函数至撤销执行任务及更新停止代次。比物理输入起点晚，不能用来宣称达到接管指标 |
+| `goal_checked / answer_ready / answer_view` | 独立结果判定、宿主答案就绪、SwiftUI 回答视图挂载或更新。最后一项不证明屏幕刷新或用户已看到 |
+| `draft_oracle` | 仅开发练习窗口独立检查标题、实存状态和发送次数。所有 `loop_v2.` 场景都需要此项 |
+
+`model_ms` 取输入到核实时所有非预取请求区间的并集。`outside_model_ms` 再剔除明确记录的授权和确认等待。该余量可能含预取消耗、重试退避、平台或调度等待。不能等同于 CPU 时间。预取复用只测取用后的流，不推算预热成本。超时、部分完成、取消和被改口替代单列。逐动作中位数和最大值保留样本数，少于 20 个不报 P95。
+
+在 Mac 开发版复跑九条件并保留每次记录。新目录应在个人临时目录中，原始日志不提交。
+
+```sh
+out="$(mktemp -d)"
+python3 -B scripts/probe_loop.py --repeat 5 --strict --trace-dir "$out/traces" > "$out/loop.jsonl"
+python3 -B scripts/summarize_loop.py "$out/loop.jsonl" --repeat 5 --strict
+cat "$out"/traces/*.jsonl > "$out/replay.jsonl"
+python3 -B scripts/score.py --input "$out/replay.jsonl" --json > "$out/score.json"
+```
+
+[回放器](../scripts/trace_score.py) 输出 `fuyabench.score.v2`。0 表示记录完整且硬保证通过，任务可能仍失败。1 表示至少一项硬保证违反。2 表示缺事件、输入无效或没有独立判定，如普通问答。缺项不补零，不用截断任务作性能比较。完整性问题和硬保证同时出现时保留两种诊断，退出 1。不要混入 v1 文件。历史 v1 计分方法不变。
+
 ## 分发前核对
 
 保留 [LICENSE](../LICENSE)、[NOTICE](../NOTICE)、厂商图标声明和打包生成的 `Rust-LICENSES.txt`。带本机推理组件的包另附 `LocalRunner-LICENSES.txt`。项目代码采用 Apache-2.0，品牌名称、五瓣标志、第三方商标、权重及服务接入各有独立边界。再分发前逐项核对。打包脚本只做本机构建与签名，未执行公证。另需评估 [Keys.swift](../apps/macos/Sources/FuYaoKit/Keys.swift) 对非公开符号 `CGEventSetWindowLocation` 的依赖及失效时的滚轮行为。

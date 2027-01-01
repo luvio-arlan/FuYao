@@ -23,6 +23,7 @@ bench() {
   cd "$ROOT"
   python3 fixtures/bench.py check
   python3 scripts/test_score.py
+  python3 scripts/test_trace_score.py
   python3 scripts/test_local_voice.py
   python3 scripts/test_model_scenarios.py
   python3 scripts/test_probe_phrasing.py

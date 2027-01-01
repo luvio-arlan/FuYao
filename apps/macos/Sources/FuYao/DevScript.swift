@@ -140,7 +140,9 @@ enum DevScript {
                     rehearsal = r
                 case "draftcheck":
                     if let r = rehearsal {
-                        print("draftcheck saved=\(r.hasDraft(arg)) sent=\(r.sent) ticking=\(r.clockRunning)")
+                        let saved = r.hasDraft(arg)
+                        d.engine.ledger.draftOracle(saved: saved, sends: r.sent)
+                        print("draftcheck saved=\(saved) sent=\(r.sent) ticking=\(r.clockRunning)")
                         fflush(stdout)
                     }
                 case "boardshot": Self.shoot(rehearsal?.window.windowNumber ?? 0, arg)

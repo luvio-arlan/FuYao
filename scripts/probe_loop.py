@@ -50,7 +50,7 @@ def measure(events, output):
                 tail_ms=round(reports[-1] - verified[-1], 1) if reports and verified else None)
 
 
-def trial(folder, pace, ticking, grouping, think_ms):
+def trial(folder, pace, ticking, grouping, think_ms, trace=None):
     write = dict(do="type", target="$标题", text="北岸", replace=True)
     save = dict(do="click", target="$存草稿")
     batches = {"split": [[write], [save]], "batch": [[write, save]], "false_finish": []}
@@ -70,7 +70,9 @@ def trial(folder, pace, ticking, grouping, think_ms):
                           stdout=subprocess.PIPE, text=True, env=env) as server:
         try:
             port = int(server.stdout.readline())
+            scene = f"loop_v2.{pace}.{'tick' if ticking else 'steady'}.{grouping}"
             steps.write_text(f"""lang chinese
+scene {scene} simple
 live
 model Local|chat|http://127.0.0.1:{port}/v1|demo-model
 rehearse {'normal' if ticking else 'steady'}
@@ -87,6 +89,10 @@ quit
         finally:
             server.terminate()
     events = [json.loads(line) for line in (support / "activity.jsonl").read_text().splitlines()]
+    if trace is not None:
+        # Never merge a partial run into an existing result. Preserve the raw
+        # projection even when the board or the phase check fails.
+        trace.write_bytes((support / "activity.v2.jsonl").read_bytes())
     row = measure(events, run.stdout)
     if row["ticking"] != ticking:
         raise ValueError("Clock condition did not take effect")
@@ -97,12 +103,15 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--repeat", type=int, default=5)
     p.add_argument("--think-ms", type=int, default=120)
+    p.add_argument("--trace-dir", type=Path, help="New directory for per-trial v2 diagnostics")
     p.add_argument("--strict", action="store_true", help="Also fail on any false completion.")
     args = p.parse_args()
     if not APP.is_file():
         p.error("Run scripts/package_app.sh --dev on a Mac with a GUI session.")
     if not 1 <= args.repeat <= 50 or not 0 <= args.think_ms <= 1500:
         p.error("Expected repeat 1–50 and think-ms 0–1500")
+    if args.trace_dir:
+        args.trace_dir.mkdir(mode=0o700)
     rng = random.Random(27)
     cases = list(itertools.product(("even", "fast"), (True, False), ("batch", "split")))
     bad = 0
@@ -111,7 +120,8 @@ def main():
         rng.shuffle(cases)
         for case in cases + [("fast", False, "false_finish")]:
             with tempfile.TemporaryDirectory(prefix="fuyao-loop-") as td:
-                row = trial(Path(td), *case, args.think_ms)
+                name = f"{rep:02d}-{case[0]}-{'tick' if case[1] else 'steady'}-{case[2]}.jsonl"
+                row = trial(Path(td), *case, args.think_ms, args.trace_dir / name if args.trace_dir else None)
             print(json.dumps(dict(repetition=rep, **row)), flush=True)
             false_completions += int(row["false_completion"])
             if not row["finished"]:
