@@ -113,7 +113,7 @@ enum LiveScene {
     }
 
     static func current(_ sample: SceneSample) -> Bool { clock.withLockUnchecked { $0.current(sample) } }
-    static func recheck(_ sample: SceneSample, pid: pid_t) -> Bool {
+    @MainActor static func recheck(_ sample: SceneSample, pid: pid_t) -> Bool {
         guard current(sample) else { return false }
         let focus = Focus(AX.app(pid))
         return clock.withLockUnchecked { $0.recheck(sample, focus: focus) }
