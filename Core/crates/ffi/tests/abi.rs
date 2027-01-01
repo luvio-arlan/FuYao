@@ -394,3 +394,31 @@ fn observation_frame_agrees_with_json_and_invalid_frames_leave_state_untouched()
     assert_eq!(same, observe(&frame));
     unsafe { fuyaffi::fuya_agent_destroy(handle) };
 }
+
+#[test]
+fn unpolled_commands_survive_foreign_events_but_not_local_cancellation() {
+    use serde_json::json;
+    for foreign in [true, false] {
+        let h = fuya_core_create();
+        for event in [
+            json!({"type":"startTask","taskId":"t","ts":0}),
+            json!({"type":"userInput","taskId":"t","input":{"source":"keyboard","ts":10}}),
+            json!({"type":"observation","taskId":"t","observation":{"seq":1,"capturedAt":20,"focusEpoch":1,"appId":"app","windowId":"w","scope":"window"}}),
+            json!({"type":"proposal","taskId":"t","intent":{"id":"a","taskId":"t","instrRev":1,"verb":"open_app","target":{"kind":"app","appId":"other"},"params":{},"expectedEffect":"never","basis":{"obsSeq":1,"instrRev":1}}}),
+        ] {
+            assert_eq!(submit_json(h, event), FUYA_OK);
+        }
+        let result = submit_json(
+            h,
+            json!({"type":"cancel","taskId": if foreign {"other"} else {"t"},"ts":40}),
+        );
+        assert_eq!(result == FUYA_OK, !foreign);
+        let commands = poll(h);
+        assert_eq!(
+            commands.contains(r#""type":"dispatch""#),
+            foreign,
+            "{commands}"
+        );
+        unsafe { fuya_core_destroy(h) };
+    }
+}

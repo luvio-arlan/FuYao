@@ -1094,15 +1094,26 @@ fn accept_with_undo(c: &mut Core, id: &str, undo: Option<&str>) {
     .unwrap();
 }
 
+/// 启动和撤销启动都绑定应用。窗口在切换应用后必然不同。
+fn app_intent(id: &str, verb: &str, seq: u64, app: &str) -> ActionIntent {
+    let mut i = intent(id, 1, verb, seq, &format!(r#"app_frontmost("{app}")"#));
+    i.target = Some(Target {
+        kind: TargetKind::App,
+        app_id: Some(app.into()),
+        r#ref: None,
+        role: None,
+        label: None,
+        point: None,
+    });
+    i
+}
+
 /// 建一个已核验、可撤销的动作 a1。
 fn committed(undo: Option<&str>) -> Core {
     let mut c = start();
     input(&mut c, "改值", 5);
     observe(&mut c, base_obs(1, 10));
-    propose(
-        &mut c,
-        intent("a1", 1, "open_app", 1, "app_frontmost(\"com.x\")"),
-    );
+    propose(&mut c, app_intent("a1", "open_app", 1, "com.x"));
     accept_with_undo(&mut c, "a1", undo);
     let mut o = base_obs(2, 40);
     o.app_id = "com.x".into();
@@ -1112,7 +1123,7 @@ fn committed(undo: Option<&str>) -> Core {
 }
 
 fn undo_of(id: &str, target: &str) -> ActionIntent {
-    let mut i = intent(id, 1, "undo", 1, "app_frontmost(\"com.y\")");
+    let mut i = app_intent(id, "undo", 2, "com.y");
     i.params = [("actionId".to_owned(), target.to_owned())].into();
     i
 }
@@ -1122,11 +1133,9 @@ fn claim_of_done_waits_for_verification() {
     let mut c = start();
     input(&mut c, "打开", 5);
     observe(&mut c, base_obs(1, 10));
-    propose(
-        &mut c,
-        intent("a1", 1, "open_app", 1, "app_frontmost(\"com.x\")"),
-    );
+    propose(&mut c, app_intent("a1", "open_app", 1, "com.x"));
     assert!(!has_report(&claim(&mut c, 1)), "未核验不得出报告");
+    accept_with_undo(&mut c, "a1", None);
     let mut o = base_obs(2, 40);
     o.app_id = "com.x".into();
     assert!(has_report(&observe(&mut c, o)));
@@ -1145,6 +1154,7 @@ fn undo_goes_through_the_gate_once() {
     let mut c = committed(Some("quit_app"));
     assert_eq!(c.report().undoable, ["a1"]);
     assert_eq!(dispatches(&propose(&mut c, undo_of("u1", "a1"))).len(), 1);
+    accept_with_undo(&mut c, "u1", None);
     let mut o = base_obs(3, 60);
     o.app_id = "com.y".into();
     observe(&mut c, o);
@@ -1377,4 +1387,291 @@ fn saving_a_sheet_copy_requires_review_and_keeps_undo() {
         RiskClass::Reversible
     );
     assert_eq!(dispatches(&confirm(&mut c, "batch", &hash, true)).len(), 1);
+}
+
+fn editing() -> Core {
+    let mut c = start();
+    input(&mut c, "编辑标题", 10);
+    observe(&mut c, base_obs(1, 20));
+    c
+}
+
+#[test]
+fn old_element_alias_never_rebinds_silently() {
+    let mut leaked = Vec::new();
+    for variant in ["window", "app", "focus", "label", "role", "same"] {
+        let mut c = editing();
+        let mut newer = base_obs(2, 50);
+        match variant {
+            "window" => newer.window_id = "w-2".into(),
+            "app" => newer.app_id = "other".into(),
+            "focus" => newer.focus_epoch += 1,
+            "label" => newer.tree.as_mut().unwrap().elements[1].label = "收件人".into(),
+            "role" => newer.tree.as_mut().unwrap().elements[1].role = "AXButton".into(),
+            _ => {}
+        }
+        observe(&mut c, newer);
+        if !dispatches(&propose(&mut c, intent("old", 1, "type", 1, "never"))).is_empty() {
+            leaked.push(variant);
+        }
+        assert_eq!(
+            dispatches(&propose(&mut c, intent("fresh", 1, "type", 2, "never"))).len(),
+            1
+        );
+    }
+    assert!(leaked.is_empty(), "stale aliases dispatched: {leaked:?}");
+}
+
+#[test]
+fn element_requires_a_unique_matching_observed_identity() {
+    let mut leaked = Vec::new();
+    for variant in [
+        "app",
+        "label",
+        "role",
+        "missing",
+        "empty",
+        "duplicate",
+        "future",
+    ] {
+        let mut c = editing();
+        let mut i = intent("bad", 1, "type", 2, "never");
+        let target = i.target.as_mut().unwrap();
+        let mut newer = base_obs(2, 50);
+        match variant {
+            "app" => target.app_id = Some("other".into()),
+            "label" => target.label = Some("收件人".into()),
+            "role" => target.role = Some("AXButton".into()),
+            "missing" => target.r#ref = None,
+            "empty" => target.r#ref = Some(String::new()),
+            "duplicate" => newer.tree.as_mut().unwrap().elements.push(el(
+                "e2",
+                "AXTextField",
+                "同名",
+                None,
+                true,
+            )),
+            "future" => i = point_intent("bad", 1, 2),
+            _ => unreachable!(),
+        }
+        observe(&mut c, newer);
+        let ts = if variant == "future" { 49 } else { 50 };
+        if !dispatches(&propose_at(&mut c, i, Some(ts))).is_empty() {
+            leaked.push(variant);
+        }
+    }
+    assert!(
+        leaked.is_empty(),
+        "identity mismatches dispatched: {leaked:?}"
+    );
+}
+
+#[test]
+fn confirmation_cannot_reanimate_an_expired_desktop() {
+    let mut leaked = Vec::new();
+    for variant in ["window", "restart", "permission"] {
+        let mut c = editing();
+        let hash = confirm_hash(&propose(&mut c, intent("send", 1, "send", 1, "never")));
+        match variant {
+            "window" => {
+                let mut obs = base_obs(2, 30);
+                obs.window_id = "w-2".into();
+                observe(&mut c, obs);
+            }
+            "restart" => {
+                c = Core::restore(&c.snapshot().unwrap()).unwrap();
+                observe(&mut c, base_obs(1, 40));
+            }
+            _ => {
+                c.apply(CoreEvent::PermissionChange {
+                    task_id: T.into(),
+                    change: fuyaprotocol::PermissionChange {
+                        capability: "accessibility".into(),
+                        granted: false,
+                        ts: 35,
+                    },
+                })
+                .unwrap();
+            }
+        }
+        if !dispatches(&confirm(&mut c, "send", &hash, true)).is_empty() {
+            leaked.push(variant);
+        }
+    }
+    assert!(
+        leaked.is_empty(),
+        "expired confirmations dispatched: {leaked:?}"
+    );
+}
+
+#[test]
+fn no_reuse_of_an_observation_on_restart() {
+    let c = editing();
+    let mut restored = Core::restore(&c.snapshot().unwrap()).unwrap();
+    assert!(dispatches(&propose(&mut restored, intent("a", 1, "type", 1, "never"))).is_empty());
+}
+
+#[test]
+fn retry_also_rechecks_binding() {
+    let mut c = editing();
+    let corr = dispatches(&propose(&mut c, intent("a", 1, "read", 1, "never")))[0].1;
+    let mut obs = base_obs(2, 30);
+    obs.window_id = "w-2".into();
+    observe(&mut c, obs);
+    assert!(dispatches(&receipt(&mut c, corr, "a", ReceiptStatus::Rejected)).is_empty());
+    assert!(c.action("a").unwrap().status.is_terminal());
+}
+
+#[test]
+fn early_generic_observation_does_not_prove_an_unaccepted_edit() {
+    let mut c = editing();
+    let corr = dispatches(&propose(
+        &mut c,
+        intent("a", 1, "type", 1, r#"element_value("e2") == "新""#),
+    ))[0]
+        .1;
+    let mut unrelated = base_obs(2, 30);
+    unrelated.tree.as_mut().unwrap().elements[1].value = Some("新".into());
+    observe(&mut c, unrelated);
+    assert_eq!(c.action("a").unwrap().status, ActionStatus::Dispatched);
+    receipt(&mut c, corr, "a", ReceiptStatus::Rejected);
+    assert_eq!(c.action("a").unwrap().status, ActionStatus::Failed);
+}
+
+#[test]
+fn revocation_discards_unpolled_commands_but_keeps_delivered_actions_pending() {
+    for variant in ["stop", "revision", "restart", "permission"] {
+        let mut c = editing();
+        propose(&mut c, intent("sent", 1, "type", 1, "never"));
+        let queue = propose(&mut c, intent("queued", 1, "type", 1, "never"));
+        c.requeue(queue);
+        let cmds = match variant {
+            "stop" => cancel(&mut c, 30),
+            "revision" => input(&mut c, "改口", 30),
+            "restart" => c
+                .apply(CoreEvent::StartTask {
+                    task_id: "other".into(),
+                    ts: 30,
+                })
+                .unwrap(),
+            _ => c
+                .apply(CoreEvent::PermissionChange {
+                    task_id: T.into(),
+                    change: fuyaprotocol::PermissionChange {
+                        capability: "accessibility".into(),
+                        granted: false,
+                        ts: 30,
+                    },
+                })
+                .unwrap(),
+        };
+        assert!(dispatches(&cmds).is_empty(), "{variant}");
+        if variant != "restart" {
+            assert_eq!(c.action("queued").unwrap().status, ActionStatus::Aborted);
+            assert_eq!(c.action("sent").unwrap().status, ActionStatus::Dispatched);
+        }
+    }
+}
+
+#[test]
+fn a_rebind_request_cannot_strand_the_final_report() {
+    let mut c = editing();
+    let mut i = intent("a", 1, "type", 1, "never");
+    i.target.as_mut().unwrap().role = Some("AXCheckBox".into());
+    propose(&mut c, i);
+    assert!(has_report(&claim(&mut c, 1)));
+    assert_eq!(c.report().failed_or_unexecuted[0].action_id, "a");
+}
+
+#[test]
+fn unaccepted_signal_and_wrong_window_cannot_verify_a_field() {
+    let mut c = editing();
+    let corr = dispatches(&propose(
+        &mut c,
+        intent("a", 1, "type", 1, r#"element_value("e2") == "新""#),
+    ))[0]
+        .1;
+    let mut o = base_obs(2, 30);
+    o.tree.as_mut().unwrap().elements[1].value = Some("新".into());
+    signal(
+        &mut c,
+        "a",
+        EffectKind::ValueReadback,
+        Some(o.clone()),
+        false,
+    );
+    assert_eq!(c.action("a").unwrap().status, ActionStatus::Dispatched);
+    receipt(&mut c, corr, "a", ReceiptStatus::Accepted);
+    o.window_id = "w-2".into();
+    observe(&mut c, o);
+    assert_eq!(c.action("a").unwrap().status, ActionStatus::Dispatched);
+    assert!(c.report().verified.is_empty());
+}
+
+#[test]
+fn a_new_sample_retires_a_dispatch_which_the_host_has_never_seen() {
+    let mut c = editing();
+    let queue = propose(&mut c, intent("queued", 1, "type", 1, "never"));
+    c.requeue(queue);
+    let update = observe(&mut c, base_obs(2, 40));
+    assert!(dispatches(&update).is_empty());
+    assert_eq!(c.action("queued").unwrap().status, ActionStatus::Aborted);
+    assert!(
+        !update
+            .iter()
+            .any(|cmd| matches!(cmd, CoreCommand::ScheduleTimer { .. }))
+    );
+}
+
+#[test]
+fn permission_recovery_needs_both_fresh_input_and_a_new_grant() {
+    let mut c = editing();
+    let event = |granted| CoreEvent::PermissionChange {
+        task_id: T.into(),
+        change: fuyaprotocol::PermissionChange {
+            capability: "accessibility".into(),
+            granted,
+            ts: 30,
+        },
+    };
+    c.apply(event(false)).unwrap();
+    input(&mut c, "继续", 40);
+    observe(&mut c, base_obs(2, 45));
+    assert!(dispatches(&propose(&mut c, intent("stale", 3, "type", 2, "never"))).is_empty());
+    c.apply(event(true)).unwrap();
+    observe(&mut c, base_obs(3, 50));
+    assert_eq!(
+        dispatches(&propose(&mut c, intent("fresh", 3, "type", 3, "never"))).len(),
+        1
+    );
+}
+
+#[test]
+fn late_or_aliased_readback_cannot_settle_the_wrong_dispatch() {
+    for variant in ["old", "foreign", "alias", "repeat", "future"] {
+        let mut c = editing();
+        let corr = dispatches(&propose_at(
+            &mut c,
+            intent("a", 1, "type", 1, r#"element_value("e2") == "新""#),
+            Some(50),
+        ))[0]
+            .1;
+        receipt(&mut c, corr, "a", ReceiptStatus::Accepted);
+        let mut o = base_obs(2, 100);
+        o.tree.as_mut().unwrap().elements[1].value = Some("新".into());
+        match variant {
+            "old" => o.captured_at = 40,
+            "foreign" => o.window_id = "w-2".into(),
+            "alias" => o.app_id = "wrong".into(),
+            "repeat" => o.seq = 1,
+            "future" => o.captured_at = 101,
+            _ => unreachable!(),
+        }
+        signal(&mut c, "a", EffectKind::ValueReadback, Some(o), false);
+        assert_eq!(
+            c.action("a").unwrap().status,
+            ActionStatus::Dispatched,
+            "{variant}"
+        );
+    }
 }

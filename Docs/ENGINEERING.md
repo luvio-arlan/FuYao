@@ -97,6 +97,10 @@ Swift 宿主保留原始窗口和对象绑定，收尾核对 task、revision、�
 
 核心按 `taskId` 和 `instrRev` 识别当前指令，用 `basis.obsSeq` 引用观察。`proposal` 可能被拒绝、要求重新绑定、等待确认或获准派发。确认关联 `actionId` 和 `confirmHash`。平台用 `actionId` 与 `corrId` 回执，接受后还要提交结果证据。取消后仍要核对已投递动作。Rust 核心恢复快照时，已派发未核验项进入 `uncertain`，避免重放。当前 macOS 宿主只持久化未决项数量，不具备逐项恢复能力。
 
+T05 收紧 v1 语义。桌面元素、点、窗口和选择必须引用当前观察，应用、角色和名称有声明时须相符，控件引用须唯一。确认和拒绝后的幂等重试也会再过闸。重绑改用新动作 ID。申报收尾时仍未重新绑定的提案列为未执行。平台回执之前的刷新不参与验证。观察给出窗口键时，后续桌面证据必须来自该应用和窗口。没有窗口键的旧宿主仍无法仅靠 v1 证明对象连续。
+
+提交到 FFI 后尚未成功轮询的派发可被停止、修订、撤权或任务替换直接撤回。其他任务的错误事件不能清走队列。当前任务的 `permissionChange` 撤权会停下并冻结该能力，恢复需要授权恢复和新指令。恢复快照会丢弃观察与待确认授权，已派发且结果未知的动作保留待核实状态。Rust 快照仍可能含有动作参数，仅用于内存内恢复测试，不应写入用户日志。
+
 - 核心与智能体各自创建、独占、销毁句柄。智能体和技能调用返回的字符串由 `fuya_string_free` 释放。工作簿与报告返回的 `FuyaSheetResult` 连同错误结果都用 `fuya_sheet_free` 整体释放一次。
 - 变更契约时同步检查 [Rust 类型](../Core/crates/protocol/src/types.rs)、[Swift 解码](../apps/macos/Sources/FuYaoKit/RustCore.swift) 和 [样例](../fixtures/protocol/)。有意更新样例时才执行 `(cd Core && cargo run -p fuyaprotocol --example gen_fixtures)` 并审阅差异。
 

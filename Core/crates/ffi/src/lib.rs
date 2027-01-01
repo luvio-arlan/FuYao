@@ -172,13 +172,12 @@ pub unsafe extern "C" fn fuya_core_submit_event(
     };
     let mut err_msg = String::new();
     let code = with_handle(handle, |h| {
-        // apply 会以返回值交出本次命令并从缓冲取出；先放回原缓冲，再把新命令按序接在后面。
-        let earlier = h.core.poll_commands();
-        let fresh = h.core.apply(event.clone()).map_err(|e| {
+        // 未轮询的命令仍归状态机所有，以便撤回。失败事件不能取走先前的命令。
+        let pending = h.core.apply(event.clone()).map_err(|e| {
             err_msg = e.clone();
             (FUYA_ERR_EVENT, e)
         })?;
-        h.core.requeue(earlier.into_iter().chain(fresh).collect());
+        h.core.requeue(pending);
         Ok(String::new())
     });
     if code != FUYA_OK {
