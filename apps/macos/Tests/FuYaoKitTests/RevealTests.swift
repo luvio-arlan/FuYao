@@ -117,6 +117,38 @@ final class RevealTests: XCTestCase {
 }
 
 extension RevealTests {
+    func testVisualProposalNeedsBothTheRequestedAndRefreshedScene() {
+        var s = shot()
+        s.windowRef = s.refs[0]
+        var clock = SceneClock<Int>()
+        s.sample = clock.capture(instance: 1, window: "fixture", focus: 1, at: 100)
+        let rect = CGRect(x: 240, y: 140, width: 80, height: 20)
+        let word = VisualWord(text: "保存", rect: rect, id: 7, confidence: 1)
+        let request = Basis(s, [word], pictured: true)
+        var now = s
+        now.sample = clock.capture(instance: 1, window: "fixture", focus: 1, at: 101)
+        XCTAssertTrue(request.saw(word, in: now))
+        XCTAssertFalse(Basis(s, [], pictured: true).saw(word, in: now))
+        XCTAssertFalse(Basis(s, [word, word], pictured: true).saw(word, in: now))
+        XCTAssertFalse(Basis(s, [word], pictured: false).saw(word, in: now))
+        XCTAssertFalse(request.saw(.init(text: "发送", rect: rect, id: 7, confidence: 1), in: now))
+        now.sample = clock.capture(instance: 1, window: "fixture", focus: 2, at: 102)
+        XCTAssertFalse(request.saw(word, in: now))
+
+        _ = Scan.adopt([hit(2, "AXButton", "保存", rect)], into: &s, words: [])
+        let native = Basis(s, [], pictured: true)
+        XCTAssertTrue(native.sawControl(1, in: s))
+        now = s
+        now.refs[1] = AXUIElementCreateApplication(3)
+        XCTAssertFalse(native.sawControl(1, in: now))
+        now = s
+        now.elements[1].label = "保存并发送"
+        XCTAssertFalse(native.sawControl(1, in: now))
+        now = s
+        now.frames[1] = rect.offsetBy(dx: 3, dy: 0)
+        XCTAssertFalse(native.sawControl(1, in: now))
+    }
+
     func testProviderBasisTracksAXObjectsAcrossRawSlotReuse() {
         var s = shot()
         s.windowRef = s.refs[0]

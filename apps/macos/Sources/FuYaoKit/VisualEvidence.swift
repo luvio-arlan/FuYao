@@ -62,6 +62,12 @@ struct VisualEvidence: Sendable {
         allowed && now >= at && now - at < 2500
     }
 
+    /// The last OCR read is a new scan of the same scene. Check its own
+    /// exposure time again at the platform boundary, after UI and AX work.
+    func recentForTap(_ sample: SceneSample, now: Double) -> Bool {
+        camera.sameContext(as: sample) && now >= at && now - at <= 250
+    }
+
     func accepts(_ sample: SceneSample, window: UInt32, rect: CGRect, now: Double, allowed: Bool) -> Bool {
         observation == sample && self.window == window && self.rect == rect && fresh(now: now, allowed: allowed)
     }

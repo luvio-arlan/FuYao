@@ -48,9 +48,9 @@ public final class Actuator {
     /// 拖动松手的地方，或者要滚的那一处。落在控件上时，动手前再核对它没有挪动。
     struct End { let point: CGPoint; var element: AXUIElement?; var frame: CGRect? }
     var ends: [String: End] = [:]
-    /// 点的是画面上一个没有字的地方时，当时周围有哪些字。
-    var around: [String: [WindowWords.Word]] = [:]
-    /// 点画面文字之前，那个窗口里看得见的字。
+    /// Only while posting the single press. A page-level similarity score
+    /// cannot authorize a point, even on an otherwise empty canvas.
+    private var visualReads: [String: WindowCapture.Frame] = [:]
     /// 一直看着正在操作的窗口。
     let gaze = Gaze()
     private var sights: [String: [WindowWords.Word]] = [:]
@@ -167,6 +167,14 @@ public final class Actuator {
             case "undo":
                 if let id = d.params["actionId"], case .text? = before[id] { return canRestoreField(id) }
                 return bound.current()
+            case "click" where d.target.kind == "point":
+                guard way == .click, let word = visual[d.actionId],
+                      word.authorized(label: d.target.label, params: d.params),
+                      let read = visualReads[d.actionId], read.id == word.id,
+                      bound.current(), read.current(in: bound.window),
+                      bound.window.receivesVisualTap(word.center),
+                      let proof = read.evidence else { return false }
+                return proof.recentForTap(anchor.sample, now: Ledger.now)
             case "click" where way == .drag:
                 // Dragging the source can change its own position. Keep the
                 // original window and check the intended drop target instead.
@@ -343,24 +351,22 @@ public final class Actuator {
         if d.target.kind == "point" {
             // 要不要先问用户，由闸门按这处的字和所在的应用定，到这里已经有结论。
             guard d.verb == "click", let word = visual[d.actionId],
+                  word.authorized(label: d.target.label, params: d.params),
                   try await front(window.window, pid) else { throw AX.Failure.changed }
             let due = cue(d.actionId, .press, word.rect, word.text)
-            prints[d.actionId] = await Scan.baseline(pid, rest: rest?.pid == pid ? rest?.print : nil)
             try await arrive(due)
-            let now = try await WindowWords.read(window)
+            let (now, frame) = try await WindowWords.sight(window)
             try Task.checkCancellation()
-            sights[d.actionId] = now
-            gaze.mark(d.actionId, in: window)
-            let still = around[d.actionId].map { !WindowWords.changed(from: $0, to: now) } ?? (now.filter(word.matches).count == 1)
-            let spot = CGPoint(x: word.rect.midX, y: word.rect.midY)
-            guard still, binding.current(), approval?.matches() != false else { throw AX.Failure.changed }
-            if Self.drags(d) { return try await drag(d, from: spot, pid) }
-            if let ms = Self.hold(d) {
-                guard try await Keys.click(spot,hold:ms,pid:pid,expecting:word.id == 0 ? nil : word.id) else { throw AX.Failure.changed }
-                return Outcome(way:"hold")
-            }
-            guard try await Keys.click(spot, pid: pid, expecting: word.id == 0 ? nil : word.id, times: Self.times(d), right: Self.right(d)) else { throw AX.Failure.changed }
-            return Outcome(way: "ocr")
+            guard word.present(at: word.center, among: now, window: frame.id,
+                               bounds: frame.bounds, masks: frame.exclusions),
+                  binding.current(), approval?.matches() != false,
+                  frame.evidence?.recentForTap(binding.source.sample, now: Ledger.now) == true
+            else { throw AX.Failure.changed }
+            visualReads[d.actionId] = frame
+            defer { visualReads[d.actionId] = nil }
+            guard try await Keys.click(word.center, pid: pid, expecting: word.id, times: 1)
+            else { throw AX.Failure.changed }
+            return Outcome(way: "ocr", unobservable: true)
         }
         if d.target.kind == "element", into == nil { throw AX.Failure.notFound(d.target.label ?? L("目标", "target")) }
         if let into, !window.contains(into) { throw AX.Failure.changed }
@@ -782,7 +788,7 @@ public final class Actuator {
         bindings[id] = nil
         visual[id] = nil
         ends[id] = nil
-        around[id] = nil
+        visualReads[id] = nil
         sights[id] = nil
         gaze.drop(id)
         glances[id] = nil

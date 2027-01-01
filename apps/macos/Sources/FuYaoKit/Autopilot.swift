@@ -1348,12 +1348,10 @@ extension TaskEngine {
               let frame = seenFrame, frame.matches(shot, in: window),
               seenWords[index].id == frame.id else { throw AX.Failure.changed }
         let word = seenWords[index]
-        let target = Target(kind: "point", ref: "word-\(index + 1)", label: word.text, appId: app.bundleIdentifier)
-        let id = propose("click", target: target, params: b.params.merging(["origin": "model"]) { a, _ in a },
-                         effect: EffectID.equals([("ui:\(window.pid)", "changed")]), title: b.title, appId: target.appId, by: "model", source: shot.sample)
-        actuator.visual[id] = word
-        actuator.ends[id] = end
-        return try await finishClick(id, no)
+        var params = b.params
+        params["origin"] = "model"
+        return try await tapPicture(b, word.center, word, params, window,
+                                    EffectID.equals([("ui:\(window.pid)", "changed")]), end, no)
     }
 
     /// 说的那个去处现在在屏幕的哪一点。有编号按控件，没编号按画面核对。
@@ -1391,6 +1389,7 @@ extension TaskEngine {
         let p = aim.point
         let near = aim.mark.flatMap { m in m.kind == .word ? seenWords.first { $0.rect == m.rect } : nil }
             ?? (aim.mark == nil ? seenWords.filter { $0.rect.insetBy(dx: -6, dy: -6).contains(p) }.min { $0.rect.width < $1.rect.width } : nil)
+        guard f.contains(p) else { throw AX.Failure.changed }
         let probe = WindowWords.Word(text: near?.text ?? note, rect: CGRect(x: p.x - 1, y: p.y - 1, width: 2, height: 2), id: near?.id ?? 0)
         let hits = await Scan.ask(shot.pid, at: [probe], known: [])
         try checkVisual(window, f, shot, image)
@@ -1400,10 +1399,26 @@ extension TaskEngine {
         let goal = EffectID.equals([("ui:\(window.pid)", "changed")])
         let id: String
         if let h = hits.first, h.frame.width * h.frame.height < f.width * f.height * 0.2, !h.node.secret {
+            let previous = shot.refs.firstIndex(where: { CFEqual($0, h.element) })
+            let selected = previous.map { i in
+                basis?.sawControl(i, in: shot) == true && shot.frames[i] == h.frame
+                    && aim.mark?.kind == .control && aim.mark?.rect == shot.displayFrame(i)
+            } ?? false
+            let recognized = near.map { word in
+                aim.mark?.kind == .word && word.center == p && basis?.saw(word, in: shot) == true
+                    && VisualWord.identifies(word.text, label: h.node.label)
+                    && word.present(at: p, among: seenWords, window: image?.id ?? 0,
+                                    bounds: f, masks: image?.exclusions ?? [])
+            } ?? false
+            let request = note.isEmpty ? near?.text ?? "" : note
+            guard h.frame.contains(p), window.contains(h.element), selected || recognized,
+                  (selected && request.isEmpty) || VisualWord.identifies(request, label: h.node.label) else {
+                return visualDirection(p, f, no)
+            }
             let raw: Int
-            if let old = shot.refs.firstIndex(where: { CFEqual($0, h.element) }) { raw = old } else {
+            if let old = previous { raw = old } else {
                 raw = shot.elements.count
-                _ = Scan.adopt([h], into: &shot, words: near.map { [$0] } ?? [WindowWords.Word(text: note.isEmpty ? L("画面上的一处", "a spot on screen") : note, rect: CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8), id: 0)])
+                _ = Scan.adopt([h], into: &shot, words: near.map { [$0] } ?? [])
                 guard shot.elements.count == raw + 1 else { return try await tapPicture(b, p, near, params, window, goal, end, no) }
             }
             let label = shot.elements[raw].label.isEmpty ? near?.text ?? note : shot.elements[raw].label
@@ -1416,19 +1431,30 @@ extension TaskEngine {
         return try await finishClick(id, no)
     }
 
+    private func visualDirection(_ p: CGPoint, _ f: CGRect, _ no: (String) -> Done) -> Done {
+        let rect = CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6)
+        let location = GuideLocation(control: rect, window: f)?.describe("") ?? ""
+        let text = L("没有点击。只能确定大致位置。", "No click sent. I could only estimate the location. ") + location
+        notice = Notice(kind: .ask, text: text)
+        return no(text + L("请用户核对，不要改用其他方式点击。", " Ask the user to check. Do not try another click."))
+    }
+
     private func tapPicture(_ b: Bound, _ p: CGPoint, _ near: WindowWords.Word?, _ params: [String: String], _ window: Actuator.Window, _ goal: String, _ end: Actuator.End?, _ no: (String) -> Done) async throws -> Done {
-        guard WindowCapture.allowed else { return no(L("那里没有读得出来的控件，也没有录屏权限去核对画面", "No readable control is there, and Screen Recording is off.")) }
-        guard let shot = seenShot, window.matches(shot), let sample = shot.sample else { throw AX.Failure.changed }
-        let now = seenWords.isEmpty ? try await WindowWords.read(window) : seenWords
-        let note = params["note"] ?? ""
-        let word = WindowWords.Word(text: near?.text ?? note, rect: CGRect(x: p.x - 9, y: p.y - 9, width: 18, height: 18), id: now.first?.id ?? seenFrame?.id ?? 0)
-        let target = Target(kind: "point", ref: "spot", label: near?.text ?? note, appId: window.app.bundleIdentifier)
+        guard let shot = seenShot, window.matches(shot), let sample = shot.sample,
+              let bounds = AX.frame(window.window), bounds.contains(p) else { throw AX.Failure.changed }
+        guard let frame = seenFrame, let word = near, p == word.center,
+              end == nil, VisualWord.singleTap(params), basis?.saw(word, in: shot) == true,
+              word.present(at: p, among: seenWords, window: frame.id, bounds: bounds, masks: frame.exclusions)
+        else { return visualDirection(p, bounds, no) }
+        if b.target == nil, let note = params["note"], !note.isEmpty {
+            guard VisualWord.identifies(note, label: word.text) else { return visualDirection(p, bounds, no) }
+        }
+        try checkVisual(window, bounds, shot, frame)
+        let target = Target(kind: "point", ref: "spot", label: word.text, appId: window.app.bundleIdentifier)
         var params = params
-        params["grounding"] = near == nil ? "blind" : "visual"
+        params["grounding"] = "visual"
         let id = propose("click", target: target, params: params, effect: goal, title: b.title, appId: target.appId, by: "model", source: sample)
         actuator.visual[id] = word
-        actuator.around[id] = now
-        actuator.ends[id] = end
         return try await finishClick(id, no)
     }
 

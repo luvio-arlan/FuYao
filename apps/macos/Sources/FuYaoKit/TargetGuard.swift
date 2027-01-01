@@ -31,6 +31,29 @@ extension Actuator {
             return shot.matches(identity)
         }
 
+        /// The cloud of words can stay unchanged under a floating window.
+        /// Ask the system which active window would receive this exact point.
+        func receivesVisualTap(_ p: CGPoint) -> Bool {
+            guard app.isActive, Float(p.x).isFinite, Float(p.y).isFinite else { return false }
+            var hit: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &hit) == .success,
+                  let first = hit, CFEqual(first, window) || contains(first) else { return false }
+            for _ in 0..<16 {
+                guard let e = hit, let role: String = AX.attr(e, kAXRoleAttribute),
+                      !AX.protected(e) else { return false }
+                let subrole: String = AX.attr(e, kAXSubroleAttribute) ?? ""
+                if CFEqual(e, window) {
+                    return role == "AXWindow" && ["", "AXUnknown", "AXStandardWindow"].contains(subrole)
+                        && app.isActive && !DesktopSession.unavailable && WindowCapture.allowed
+                }
+                var names: CFArray?
+                guard AXUIElementCopyActionNames(e, &names) == .success, let actions = names as? [String],
+                      VisualWord.passive(role, subrole: subrole, actions: actions) else { return false }
+                hit = AX.element(e, kAXParentAttribute)
+            }
+            return false
+        }
+
         func contains(_ e: AXUIElement) -> Bool {
             var owner: pid_t = 0
             guard AXUIElementGetPid(e, &owner) == .success, owner == pid,

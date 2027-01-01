@@ -78,4 +78,14 @@ final class VisualEvidenceTests: XCTestCase {
         XCTAssertTrue(source.sameWindow(as: other))
         XCTAssertFalse(source.sameWindow(as: try XCTUnwrap(VisualEvidence(camera: sample(2), window: 4, rect: rect, at: 8100))))
     }
+
+    func testTheFreshRereadBeforeATapHasAShorterBudgetThanAnIllustration() throws {
+        let capture = try XCTUnwrap(VisualEvidence(camera: sample(8), window: 83, rect: rect, at: 8500))
+        XCTAssertTrue(capture.recentForTap(sample(4), now: 8750))
+        for t in [8499, 8750.1, .infinity, .nan] as [Double] {
+            XCTAssertFalse(capture.recentForTap(sample(4), now: t))
+        }
+        XCTAssertFalse(capture.recentForTap(sample(4, focus: 10), now: 8600))
+        XCTAssertFalse(capture.recentForTap(sample(4, window: "next"), now: 8600))
+    }
 }

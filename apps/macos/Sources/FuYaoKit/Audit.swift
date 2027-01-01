@@ -73,6 +73,48 @@ struct Basis {
     }
 }
 
+extension Basis {
+    /// A location belongs to the image used for this decision. The page
+    /// heuristic can discard a plan early, but can never validate a target.
+    private func sameCanvas(_ shot: Scan.Shot) -> Bool {
+        guard pictured, !original.partial, !shot.partial, !original.stale, !shot.stale,
+              let before = original.sample, let now = shot.sample, before.sameContext(as: now),
+              before.capturedAt <= now.capturedAt, original.pid == shot.pid,
+              let first = original.windowRef, let last = shot.windowRef, CFEqual(first, last),
+              let bounds = original.frames.first, bounds.isUsable, shot.frames.first == bounds
+        else { return false }
+        return true
+    }
+
+    func saw(_ word: VisualWord, in shot: Scan.Shot) -> Bool {
+        guard sameCanvas(shot), let bounds = original.frames.first else { return false }
+        return word.present(at: word.center, among: visual, window: word.id, bounds: bounds, masks: [])
+    }
+
+    func sawControl(_ raw: Int, in shot: Scan.Shot) -> Bool {
+        guard sameCanvas(shot), shot.refs.indices.contains(raw), shot.frames.indices.contains(raw),
+              shot.elements.indices.contains(raw), let identity = shot.guideIdentity(raw),
+              let i = original.refs.firstIndex(where: { CFEqual($0, shot.refs[raw]) }),
+              original.elements.indices.contains(i), original.frames.indices.contains(i),
+              original.stamps[i] != nil, original.guideIdentity(i) == identity,
+              original.frames[i] == shot.frames[raw], original.displayFrame(i) == shot.displayFrame(raw)
+        else { return false }
+        let a = original.elements[i], b = shot.elements[raw]
+        guard a.shown, a.enabled, !a.secret, b.shown, b.enabled, !b.secret,
+              a.press == b.press, a.edit == b.edit, a.press || a.edit,
+              a.label.utf8.elementsEqual(b.label.utf8), a.value.utf8.elementsEqual(b.value.utf8)
+        else { return false }
+        func unique(_ scene: Scan.Shot, _ slot: Int) -> Bool {
+            let rect = scene.displayFrame(slot)
+            return rect.isUsable && !scene.elements.indices.contains { j in
+                let other = scene.elements[j]
+                return j != slot && other.shown && (other.press || other.edit) && scene.displayFrame(j) == rect
+            }
+        }
+        return unique(original, i) && unique(shot, raw)
+    }
+}
+
 extension Scan.Shot {
     /// 画面上的这个字，控件树里说得出来。
     func explains(_ w: WindowWords.Word) -> Bool {

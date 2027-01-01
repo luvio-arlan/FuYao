@@ -5,14 +5,7 @@ import Vision
 /// A last resort for a canvas or a remote desktop without accessible controls.
 /// Recognition stays on this Mac. Results are valid only for this exact window.
 enum WindowWords {
-    struct Word: Sendable, Equatable {
-        let text: String, rect: CGRect, id: CGWindowID
-        func matches(_ other: Self) -> Bool {
-            id == other.id && text == other.text &&
-                abs(rect.midX - other.rect.midX) <= 3 && abs(rect.midY - other.rect.midY) <= 3 &&
-                abs(rect.width - other.rect.width) <= 5 && abs(rect.height - other.rect.height) <= 5
-        }
-    }
+    typealias Word = VisualWord
 
     static func screenRect(_ normalized: CGRect, in window: CGRect) -> CGRect {
         CGRect(x: window.minX + window.width * normalized.minX,
@@ -78,7 +71,7 @@ enum WindowWords {
             let rect = screenRect(result.boundingBox, in: frame.bounds)
             guard !text.isEmpty, text.count <= 64, !AX.sensitiveName(text), rect.isUsable,
                   rect.height >= 6, !areas.contains(where: { $0.intersects(rect) }) else { return nil }
-            return Word(text: text, rect: rect, id: frame.id)
+            return Word(text: text, rect: rect, id: frame.id, confidence: best.confidence)
         }.sorted {
             let a = ($0.rect.minY / 8).rounded(), b = ($1.rect.minY / 8).rounded()
             return a == b ? $0.rect.minX < $1.rect.minX : a < b

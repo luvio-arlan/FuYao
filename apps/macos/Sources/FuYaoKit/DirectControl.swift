@@ -478,7 +478,12 @@ extension TaskEngine {
         let picked = page[n - 1]
         clearNumbers()
         if let word = picked.word {
-            guard let sample = state.sample else { throw missingNumbers() }
+            guard let sample = state.sample, state.selection == .activate, interaction == .auto,
+                  let bounds = AX.frame(window.window),
+                  word.present(at: word.center, among: state.items.compactMap(\.word),
+                               window: word.id, bounds: bounds, masks: []) else {
+                throw Brain.Refusal(text: L("这个编号只能用来定位，请核对后手动操作。", "This number is a visual hint only. Check it and act manually."))
+            }
             let target = Target(kind: "point", ref: "word-\(n)", label: word.text, appId: window.app.bundleIdentifier)
             let id = propose("click", target: target, params: ["grounding": "visual", "origin": "user"],
                              effect: EffectID.equals([("ui:\(window.pid)", "changed")]),
