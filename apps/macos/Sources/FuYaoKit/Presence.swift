@@ -53,6 +53,7 @@ extension TaskEngine {
         case .looking where !materials.isEmpty: return L("正在读取文件", "Reading files")
         case .looking: return L("正在查看窗口", "Looking at the window")
         case .thinking: return L("正在思考", "Thinking")
+        case .planning: return L("正在准备操作", "Preparing steps")
         case .answering: return L("正在回答", "Answering")
         case .working: return L("正在操作", "Working")
         default: return micActive ? L("正在听", "Listening") : L("扶摇", "FuYao")

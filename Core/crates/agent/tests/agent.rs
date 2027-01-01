@@ -206,6 +206,50 @@ impl Bot {
     }
 }
 
+#[test]
+fn a_partial_step_can_wake_the_ui_but_cannot_authorize_input() {
+    let mut observed = 0;
+    let mut early = 0;
+    for (dialect, stream) in [
+        (Dialect::Messages, messages_stream()),
+        (Dialect::Chat, chat_stream()),
+        (Dialect::Responses, responses_stream()),
+    ] {
+        for verb in [
+            "open_app", "scroll", "draw", "erase", "wait", "type", "click", "key",
+        ] {
+            let stream = stream.replace("open_app", verb);
+            for size in [1, 7, 97, 4096] {
+                let mut bot = Bot::new(dialect, "http://localhost:11434/v1");
+                bot.go(json!({"op":"begin","text":"打开备忘录","mode":"auto","fresh":true}));
+                bot.body();
+                // Stop at the first complete step, before the tool call is closed.
+                let mut saw_step = false;
+                for chunk in stream
+                    .split_inclusive("\r\n\r\n")
+                    .flat_map(|s| s.as_bytes().chunks(size))
+                {
+                    let events: Vec<Value> = serde_json::from_str(&bot.0.feed(chunk)).unwrap();
+                    if let Some(first) = events.iter().find(|e| e["type"] == "step") {
+                        assert_eq!(first["step"]["do"], verb);
+                        observed += 1;
+                        early += usize::from(first["early"] == true);
+                        saw_step = true;
+                        break;
+                    }
+                }
+                assert!(saw_step, "{dialect:?} with {size} byte chunks");
+                assert_eq!(bot.go(json!({"op":"finish"}))["calls"], json!([]));
+            }
+        }
+    }
+    assert_eq!(observed, 96);
+    assert_eq!(
+        early, 0,
+        "{early}/{observed} incomplete streams enabled early actions"
+    );
+}
+
 fn mail_window(n: usize) -> Value {
     let mut e =
         vec![json!({"role": "AXWindow", "label": "收件箱", "enabled": true, "shown": true})];

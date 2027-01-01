@@ -404,6 +404,7 @@ struct SayingView: View {
         switch engine.phase {
         case .looking where engine.interaction == .web: L("正在搜索公开资料…", "Searching public sources…")
         case .looking: engine.interaction == .ask ? L("正在准备回答…", "Preparing an answer…") : L("正在查看窗口…", "Reading the window…")
+        case .planning: L("正在准备操作…", "Preparing steps…")
         case .thinking where engine.route == .local: L("正在检查空白…", "Checking blank cells…")
         case .thinking: engine.models.active.map { p in L("\(p.short) 正在思考…", "Waiting for \(p.short)…") }
         default: nil

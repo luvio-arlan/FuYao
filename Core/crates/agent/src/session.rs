@@ -328,13 +328,10 @@ impl Agent {
                 Event::Thinking => json!({"type": "thinking"}),
                 Event::Text(t) => json!({"type": "text", "text": self.veil.show_stream(&t)}),
                 Event::Step { call, index, step } => {
-                    // 只有打开应用、滚动这类看得见又无后果的，才在模型说完之前先动手。
-                    let early = self.mode == Mode::Auto
-                        && matches!(
-                            step.get("do").and_then(Value::as_str),
-                            Some("open_app" | "scroll" | "wait" | "draw" | "erase")
-                        );
-                    json!({"type": "step", "call": call, "index": index, "step": step, "early": early})
+                    // The provider may still truncate, refuse or replace this call.
+                    // Keep the latency signal, including for older hosts, without
+                    // granting any partial response permission to operate the Mac.
+                    json!({"type": "step", "call": call, "index": index, "step": step, "early": false})
                 }
                 Event::Usage {
                     input,

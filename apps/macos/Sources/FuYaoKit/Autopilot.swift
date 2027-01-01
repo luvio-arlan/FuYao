@@ -3,7 +3,7 @@ import AppKit
 /// 大模型带路的那一段：看屏、问模型、动手、核实、再看。
 /// 每一步照样过核心的闸门；说没说完、做没做成，都不由模型说了算。
 extension TaskEngine {
-    public enum Phase: Sendable, Equatable { case idle, looking, thinking, answering, working, asking }
+    public enum Phase: Sendable, Equatable { case idle, looking, thinking, planning, answering, working, asking }
 
     /// 这句话由谁来做。
     public enum Route: Sendable, Equatable { case none, local, learned(String), model(String), missing, web(String) }
@@ -49,9 +49,8 @@ extension TaskEngine {
 
     public enum ConsentAnswer: Sendable { case once, always, wordsOnly, no }
 
-    /// Inherited by the streaming queue and by the ordinary action path.
-    /// Each conversation owns a separate limit. Cancellation never releases
-    /// a queued child into another conversation's broader mode.
+    /// Each conversation owns its form limit. An asynchronous check cannot
+    /// inherit a later conversation’s broader mode.
     @MainActor
     private final class ModelFormLimit {
         @TaskLocal static var active: ModelFormLimit?
@@ -184,7 +183,7 @@ extension TaskEngine {
                 notice = Notice(kind: .attention, text: (error as? LocalizedError)?.errorDescription ?? L("未能完成。", "Couldn’t complete this task."), needsModel: true)
             }
         }
-        if !Task.isCancelled { finishRun() }
+        if !Task.isCancelled, record.scope.accepts(task: taskId, revision: rev, stops: stops) { finishRun() }
     }
 
     private struct PlanLimit: Error { let text: String }
@@ -194,7 +193,7 @@ extension TaskEngine {
         let count: Int
     }
 
-    /// Check after streamed work and between parallel calls, before another
+    /// Check after a completed response and between parallel calls, before another
     /// read, click or network request. A new instruction has a different turn.
     private func requireResolvedEffects(forNewAction: Bool = false) throws {
         try Task.checkCancellation()
@@ -307,6 +306,7 @@ extension TaskEngine {
 
         for round in 0..<40 {
             try Task.checkCancellation()
+            guard record.scope.accepts(task: taskId, revision: rev, stops: stops) else { throw CancellationError() }
             switch try await permit(p, files: files, canAskWithoutContext: opening && round == 0) {
             case .no: throw CancellationError()
             case .wordsOnly:
@@ -320,7 +320,7 @@ extension TaskEngine {
             default: break
             }
             if !first.isEmpty || shownFrame != nil { measure(p) }
-            let turn = try await ask(p, holdText: record.goal.kind != .answer || !record.failures.isEmpty)
+            let turn = try await ask(p, holdText: record.goal.kind != .answer || !record.failures.isEmpty, owner: record.scope)
             try requireResolvedEffects()
             // 问着问着发现该看屏幕或者该动手：换成能操作的那一种，用用户的原话重新来。
             if interaction == .ask, !mute, turn.calls.contains(where: { $0["name"] as? String == "use_mac" }) {
@@ -353,8 +353,9 @@ extension TaskEngine {
             phase = .working
             var items: [[String: Any]] = [], images: [String] = []
             var progressed = false, refresh = false, over = false
-            for (n, c) in turn.calls.enumerated() {
+            for c in turn.calls {
                 try Task.checkCancellation()
+                guard record.scope.accepts(task: taskId, revision: rev, stops: stops) else { throw CancellationError() }
                 let id = c["id"] as? String ?? "", name = c["name"] as? String ?? ""
                 func say(_ text: String, error: Bool = false) { items.append(["id": id, "text": text, "error": error]) }
                 if over { say(L("已经结束，忽略这一步。", "The task has ended. This step was ignored."), error: true); continue }
@@ -378,7 +379,7 @@ extension TaskEngine {
                     record.failures.append(L("仅发送文字，未执行操作。", "Text only. No action taken."))
                     say(L("仅回答用户的问题，不能操作窗口或文件。", "Only answer the question. No window or file actions are allowed."), error: true)
                 case "act":
-                    let r = try await act(input["steps"] as? [[String: Any]] ?? [], early: n == turn.earlyCall ? turn.early : [], &record)
+                    let r = try await act(input["steps"] as? [[String: Any]] ?? [], &record)
                     say(r.text, error: !r.ok)
                     if !r.ok { record.failures.append(r.text) }
                     if r.any { record.completed += 1 }
@@ -631,16 +632,23 @@ extension TaskEngine {
 
     private struct Reply {
         var calls: [[String: Any]] = []
-        var early: [Done] = []
-        var earlyCall = -1
         var webText = ""
     }
 
-    /// 问一次模型。边收边解：第一个完整的步骤一到，能先动手的就先动手。
-    private func ask(_ p: ModelProfile, holdText: Bool = false) async throws -> Reply {
+    /// 流式步骤只更新进度。协议正常结束并完整解析后，才把调用交给执行者。
+    private func ask(_ p: ModelProfile, holdText: Bool = false, owner expected: CompletionScope? = nil) async throws -> Reply {
+        // Capture before the first await. Neither transport setup nor a
+        // retry may give a stale request ownership of the next revision.
+        let owner = expected ?? CompletionScope(task: taskId, revision: rev, stops: stops)
+        func current() -> Bool {
+            !Task.isCancelled && owner.accepts(task: taskId, revision: rev, stops: stops)
+        }
+        func checkOwner() throws {
+            guard current() else { throw CancellationError() }
+        }
         var tries = 0, stale = false
         while true {
-            try Task.checkCancellation()
+            try checkOwner()
             basis = seenShot.map { Basis($0, seenWords, pictured: seenFrame != nil) }
             let r = try brain.call("request")
             guard let body = r["body"] as? String else { throw LocalIssue.invalid }
@@ -651,7 +659,7 @@ extension TaskEngine {
                 ended = true
                 ledger.trace("model_end", ["status": status], request: request)
             }
-            defer { end(Task.isCancelled ? "cancelled" : "error") }
+            defer { end(current() ? "error" : "cancelled") }
             let response: LocalRunner.Stream
             if let early = ahead.take(p, body) {
                 response = early
@@ -663,7 +671,7 @@ extension TaskEngine {
                     try transmission.dispatch(self, bytes: bytes)
                 }
             }
-            try Task.checkCancellation()
+            try checkOwner()
             phase = .thinking
             let web = interaction == .web
             var pendingSummary = ""
@@ -673,12 +681,9 @@ extension TaskEngine {
 
             let requestBegan = Ledger.now
             var received = false
-            var status = 200, failure = Data(), queue: Task<[Done], Never>?, first = -1, count = 0, broken: String?, spoke = false
-            var pending: [Task<[Done], Never>] = []
-            let revision = rev, epoch = stops, task = taskId
-            defer { pending.forEach { $0.cancel() } }
+            var status = 200, failure = Data(), sawStep = false, broken: String?, spoke = false
             func on(_ e: [String: Any]) {
-                guard !Task.isCancelled, revision == rev, taskId == task, stops == epoch else { return }
+                guard current() else { return }
                 switch e["type"] as? String {
                 case "text":
                     if !spoke { ledger.log("model_first_text", ["latency_ms": Ledger.now - requestBegan], request: request) }
@@ -699,21 +704,11 @@ extension TaskEngine {
                         }
                     }
                 case "step":
-                    let call = e["call"] as? Int ?? 0
-                    if first < 0 { first = call; ledger.log("model_first_step", ["latency_ms": Ledger.now - requestBegan], request: request) }
-                    guard interaction == .auto, !textOnly, materials.isEmpty, call == first, e["early"] as? Bool == true, e["index"] as? Int == count, let step = e["step"] as? [String: Any],
-                          count < (step["do"] as? String == "draw" ? 48 : 8) else { return }
-                    count += 1
-                    phase = .working
-                    let before = queue, turn = count - 1
-                    queue = Task { @MainActor [weak self, s = step] in
-                        var done = await before?.value ?? []
-                        guard !Task.isCancelled, done.last?.ok != false, let self, self.rev == revision, self.taskId == task,
-                              self.stops == epoch, let r = try? await self.next(s, turn).0 else { return done }
-                        done.append(r)
-                        return done
+                    if !sawStep {
+                        sawStep = true
+                        ledger.log("model_first_step", ["latency_ms": Ledger.now - requestBegan], request: request)
+                        if interaction == .auto, !textOnly { phase = .planning }
                     }
-                    if let queue { pending.append(queue) }
                 case "usage":
                     ledger.log("model_usage", ["input": e["input"] as? UInt64 ?? 0,
                                                "cached": e["cached"] as? UInt64 ?? 0,
@@ -725,7 +720,7 @@ extension TaskEngine {
             }
             do {
                 for try await piece in response {
-                    try Task.checkCancellation()
+                    try checkOwner()
                     received = true
                     switch piece {
                     case .status(let c): status = c
@@ -733,8 +728,7 @@ extension TaskEngine {
                     }
                 }
             } catch {
-                queue?.cancel()
-                try Task.checkCancellation()
+                try checkOwner()
                 let code = (error as? URLError)?.code.rawValue ?? -1
                 ledger.log("model_transport_error", ["code": code, "started": received, "ms": Ledger.now - requestBegan], request: request)
                 end("error")
@@ -747,32 +741,30 @@ extension TaskEngine {
                 }
                 throw Brain.Refusal(text: Link.say(error, p))
             }
-            try Task.checkCancellation()
+            try checkOwner()
             var out = Reply()
             if status == 200 {
                 let f = try brain.call("finish")
                 (f["events"] as? [[String: Any]] ?? []).forEach(on)
                 out.calls = f["calls"] as? [[String: Any]] ?? []
-                if first < 0, out.calls.contains(where: { call in
+                if !sawStep, out.calls.contains(where: { call in
                     guard call["name"] as? String == "act", let input = call["input"] as? [String: Any] else { return false }
                     return (input["steps"] as? [[String: Any]])?.isEmpty == false
                 }) {
                     ledger.trace("model_first_step", request: request)
                 }
-                if !out.calls.isEmpty, first < 0, !spoke {
+                if !out.calls.isEmpty, !sawStep, !spoke {
                     ledger.log("model_first_tool", ["latency_ms": Ledger.now - requestBegan], request: request)
                 }
                 end(broken == nil ? "ok" : "error")
-                out.early = await queue?.value ?? []
-                try Task.checkCancellation()
-                out.earlyCall = out.calls.firstIndex { $0["name"] as? String == "act" } ?? -1
+                try checkOwner()
                 if broken == nil {
                     if web && !tooLong { out.webText = pendingSummary }
                     return out
                 }
             }
             end("error")
-            var why = broken ?? "", again = broken != nil && out.early.isEmpty && !spoke
+            var why = broken ?? "", again = broken != nil && !spoke
             if status != 200 {
                 if p.plan, status == 429, let root = try? JSONSerialization.jsonObject(with: failure) as? [String: Any],
                    let error = root["error"] as? [String: Any], error["code"] as? String == "subscription_sharing_usage_limit_exceeded" {
@@ -921,15 +913,13 @@ extension TaskEngine {
 
     // MARK: 做
 
-    private func act(_ steps: [[String: Any]], early: [Done], _ record: inout Record) async throws -> (text: String, ok: Bool, any: Bool) {
+    private func act(_ steps: [[String: Any]], _ record: inout Record) async throws -> (text: String, ok: Bool, any: Bool) {
         guard !steps.isEmpty else { return (L("没有给出步骤", "No steps supplied"), false, false) }
         var lines: [String] = [], ok = true, any = false
         for (i, s) in steps.enumerated() {
             try Task.checkCancellation()
-            let r: Done, b: Bound?
-            if i < early.count { (r, b) = (early[i], try? bind(s)) } else {
-                (r, b) = try await next(s, i)
-            }
+            guard record.scope.accepts(task: taskId, revision: rev, stops: stops) else { throw CancellationError() }
+            let (r, b) = try await next(s, i)
             lines.append(L("\(i + 1). \(r.title)：\(r.text)", "\(i + 1). \(r.title) — \(r.text)"))
             if r.ok {
                 if b?.verb != "wait" { any = true }

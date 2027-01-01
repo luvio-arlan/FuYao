@@ -181,6 +181,10 @@ FUYAO_TEST_PROFILE=release FUYAO_MEASURE_SCENE=1 ./scripts/test_portable_swift.s
 
 本机推理另用 [私有管道](../apps/local/main.cpp)。每帧是一个类型字节、**大端序** `u32` 长度和最多 2 MiB 的内容。冷启动握手 `H` 携带 `FY01`（数字 0），随后 `Q` 请求，`S` 状态、`D` 流片段、`E` 结束或 `F` 失败。取消会回收子进程。见 [LocalRunner.swift](../apps/macos/Sources/FuYaoKit/LocalRunner.swift)。
 
+### 模型流与动作边界
+
+Rust 仍用 `StepStream` 增量解析三种线协议，首个完整步骤发 `step` 事件，兼容字段 `early` 固定为 false。Swift 即使连到会发 true 的旧核心，也只记 `model_first_step` 和更新准备状态。没有用于执行半份响应的队列。完整协议正常收尾、当前任务、修订与接管代次仍一致后，`finish` 解析出的工具调用才进入宿主校验。请求开始前锁定原任务、修订和停止代次。每次重试、接收分片、工具派发和结束时复核，外发许可也绑定修订。截断可按原有规则重试请求，旧片段不执行。对话文本和语音预取是另外的通道，不能授予动作权限。
+
 ### 目标等待与 E5 对照
 
 [VerifiedTarget](../apps/macos/Sources/FuYaoKit/VerifiedTarget.swift) 只在同一修订的最后一步已经核验、没有动作在途时留下单次候选。表单所有者须先声明非交互计数器的唯一标识与命中检查。仅开发版练习窗口声明时钟，外部窗口没有声明。候选限精确写入原字段或原按钮保存草稿。再提案、接管、重置、换修订或下一次主观察都会消费或清除它。

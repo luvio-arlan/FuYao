@@ -406,8 +406,7 @@ struct WorkingHead: View {
     private var petal: Int {
         switch engine.phase {
         case .looking: 1
-        case .thinking: 2
-        case .working: 2
+        case .thinking, .planning, .working: 2
         case .answering: 4
         default: 3
         }

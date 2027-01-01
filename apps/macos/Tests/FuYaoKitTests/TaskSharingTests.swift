@@ -8,7 +8,7 @@ final class TaskSharingTests: XCTestCase {
     }
 
     func testReceiptIsSingleUseAndExpiresOnStopResetAndNewRequest() throws {
-        for i in 0...4 {
+        for i in 0...5 {
             let e = TaskEngine(support: nil)
             run(e)
             let ticket = TaskEngine.Transmission(e, .model, provider: "responses", policy: .session)
@@ -19,6 +19,7 @@ final class TaskSharingTests: XCTestCase {
             case 1: e.stop()
             case 2: e.reset()
             case 3: run(e)
+            case 4: e.rev += 1
             default: e.takeOver()
             }
             XCTAssertThrowsError(try ticket.dispatch(e, bytes: 90))

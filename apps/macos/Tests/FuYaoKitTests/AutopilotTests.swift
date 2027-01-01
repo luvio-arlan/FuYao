@@ -93,6 +93,33 @@ final class AutopilotTests: XCTestCase {
         return String(decoding: try! JSONSerialization.data(withJSONObject: m.requests[i], options: [.withoutEscapingSlashes]), as: UTF8.self)
     }
 
+    func testCompleteStepInsideAnUnfinishedResponseNeverExecutes() async throws {
+        var fragment = FakeModel.call("act", ["steps":[["do":"draw","shape":"heart","name":"uncommitted"]]])
+        fragment.body = try XCTUnwrap(fragment.body.components(separatedBy:"\n\n").first) + "\n\n"
+        fragment.hold = true
+        let model = await FakeModel([fragment])
+        let e = engine(model)
+        var changed = false
+        e.pad.onChange = { _ in changed = true; return true }
+        // An auto-planned request. A direct sketch would bypass the model.
+        e.submit("在留言板上约大家周五聚餐")
+        for _ in 0..<300 where !e.ledger.events.contains(where: { $0.name == "model_first_step" }) {
+            try await Task.sleep(for:.milliseconds(10))
+        }
+        XCTAssertTrue(e.ledger.events.contains { $0.name == "model_first_step" })
+        try await Task.sleep(for:.milliseconds(60))
+        XCTAssertEqual(e.phase,.planning)
+        XCTAssertFalse(changed)
+        XCTAssertTrue(e.pad.isEmpty)
+        XCTAssertTrue(e.steps.isEmpty)
+        e.stop()
+        await settle(e)
+        XCTAssertFalse(changed)
+        XCTAssertTrue(e.pad.isEmpty)
+        XCTAssertTrue(e.steps.isEmpty)
+        XCTAssertEqual(model.requests.count,1)
+    }
+
     func testAnAnswerStreamsInAndNothingCountsAsEgressOnThisMac() async {
         let m = await FakeModel([FakeModel.say("天空看起来是蓝色的。")]), e = engine(m)
         e.submit("为什么天空是蓝色的")
