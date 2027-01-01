@@ -1,7 +1,12 @@
-name: Build macOS package
+name: Verify macOS build
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: Check the release build or run the in-app practice window
+        type: choice
+        default: package
+        options: [package, practice-1, practice-5]
       preview_tag:
         description: Optional draft tag, for example v0.7.0-beta.1
         type: string
@@ -14,7 +19,6 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 40
     env:
-      FUYAO_HEADLESS: "1"
       FUYAO_LOCAL: "0"
       HOMEBREW_NO_AUTO_UPDATE: "1"
     steps:
@@ -32,27 +36,61 @@ jobs:
           if ! command -v protoc >/dev/null; then brew install protobuf; fi
           protoc --version
           cargo fetch --locked --manifest-path Core/Cargo.toml
+      - name: Build the practice app
+        id: practice
+        if: inputs.mode != 'package'
+        shell: bash
+        run: ./scripts/package_app.sh --dev 2>&1 | tee "$RUNNER_TEMP/image.log"
+      - name: Exercise the app's own panel
+        if: inputs.mode != 'package'
+        shell: bash
+        env:
+          FUYAO_NO_CAPTURE: "1"
+        run: |
+          python3 -B scripts/panel_check.py 2>&1 | tee "$RUNNER_TEMP/panel.log"
+          echo "::notice title=Panel::$(grep -c '^PASS ' "$RUNNER_TEMP/panel.log") checks passed"
+      - name: Verify the saved draft independently
+        if: inputs.mode != 'package' && !cancelled() && steps.practice.outcome == 'success'
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          n=1
+          if [[ "$MODE" == practice-5 ]]; then n=5; fi
+          result="$RUNNER_TEMP/trials.jsonl"
+          status=0
+          python3 -B scripts/probe_loop.py --repeat "$n" --strict > "$result" 2>"$RUNNER_TEMP/probe.log" || status=$?
+          python3 -B scripts/summarize_loop.py "$result" --repeat "$n" --strict 2>&1 | tee "$RUNNER_TEMP/report.log" || status=$?
+          if [[ -s "$RUNNER_TEMP/report.log" ]]; then
+            echo "::notice title=Drafts::$(tail -1 "$RUNNER_TEMP/report.log")"
+          fi
+          exit "$status"
       - name: Verify native targets and fixtures
+        if: inputs.mode == 'package'
+        env:
+          FUYAO_HEADLESS: "1"
         shell: bash
         run: |
           ./scripts/verify.sh 2>&1 | tee "$RUNNER_TEMP/verify.log"
           awk '/^(Rust|Swift|Python):/ { print "::notice title=Tests::" $0 }' "$RUNNER_TEMP/verify.log"
       - name: Build and inspect installer
+        if: inputs.mode == 'package'
         shell: bash
         run: ./scripts/build_distribution.sh 2>&1 | tee "$RUNNER_TEMP/image.log"
       - name: Report failures in the checks view
         if: failure()
         run: |
-          for log in "$RUNNER_TEMP/verify.log" "$RUNNER_TEMP/image.log"; do
+          for log in "$RUNNER_TEMP"/{verify,image,panel,probe,report}.log; do
             [[ -f "$log" ]] || continue
             LC_ALL=C awk '
-              /failed|error:|FAIL:|ERROR:|panic|No such file|not found|^Rust:|^Swift:|^✗/ && n++ < 12 {
+              /failed|error:|FAIL:|ERROR:|Error:|panic|No such file|not found|regression:|^Rust:|^Swift:|^✗|^实验无效/ && !seen[$0]++ && n++ < 12 {
                 gsub(/%/, "%25")
                 printf "::error title=macOS::%.360s\n", $0
               }
             ' "$log"
           done
       - name: Store the inspected image
+        if: inputs.mode == 'package'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: FuYao-macOS-${{ github.sha }}
@@ -65,7 +103,7 @@ jobs:
 
   draft:
     needs: package
-    if: github.ref == 'refs/heads/main' && inputs.preview_tag != ''
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'package' && inputs.preview_tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
