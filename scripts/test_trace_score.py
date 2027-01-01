@@ -95,6 +95,32 @@ class TraceScoreTests(unittest.TestCase):
         self.assertEqual(r["hard_guarantees"]["dispatched_after_cancel"], 1)
         self.assertEqual(r["hard_guarantees"]["submissions_after_stop"], 1)
 
+    def test_unobservable_click_cannot_be_upgraded_by_late_readback(self):
+        for false_claim in [False, True]:
+            t = Trace()
+            d = dict(action_id="a1", corr_id=1)
+            t.add(1, "intent_emitted", action_id="a1")
+            t.add(2, "action_dispatched", **d)
+            t.add(3, "platform_submit", **d)
+            t.add(4, "click_witness", outcome="absent", **d)
+            t.add(4, "platform_accepted", way="press", **d)
+            if false_claim:
+                t.add(5, "readback_begin", **d)
+                t.add(6, "readback_end", **d)
+                t.add(7, "observation_verified", **d)
+                t.finish(8, verified=["a1"])
+            else:
+                t.add(5, "action_needs_review", reason="result_uncertain", **d)
+                t.finish(6, outcome="partial", review=["a1"])
+            code, r = run_cli(t.events)
+            self.assertEqual(code, int(false_claim))
+            self.assertEqual(r["hard_guarantees"]["verified_without_evidence"], int(false_claim))
+            if not false_claim:
+                action = r["tasks"][0]["revisions"][0]["actions"][0]
+                self.assertEqual(action["outcome"], "review")
+                self.assertNotIn("dispatch_to_timeout", action)
+                self.assertIsNone(action["accept_to_observed_verified"])
+
     def test_timeout_is_timed_and_kept_in_denominator(self):
         t = Trace()
         t.action(1, 2, 10, timeout=True)

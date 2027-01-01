@@ -45,7 +45,7 @@ def span(events, a, b):
 
 REPORT = ("verified", "needs_review", "failed_or_unexecuted")
 ACTION = {"action_dispatched", "control_claimed", "control_aborted", "platform_submit", "platform_release", "platform_accepted",
-          "platform_rejected", "readback_begin", "readback_end", "observation_verified",
+          "platform_rejected", "click_witness", "readback_begin", "readback_end", "observation_verified",
           "action_needs_review", "effect_failed", "cancelled_timeout"}
 MODEL = {"model_queued", "model_request", "model_first_step", "model_first_text",
          "model_first_tool", "model_ahead_used", "model_end"}
@@ -211,6 +211,9 @@ class TaskReplay:
         elif name == "control_claimed":
             if a["submissions"] or "outcome" in a or "stop" in r:
                 self.issues.add("late control claim")
+        elif name == "click_witness":
+            if d.get("outcome") != "absent" or "platform_accepted" in a or not a["submissions"]:
+                self.issues.add("invalid click witness")
         elif name == "platform_accepted":
             if not a["submissions"] and d.get("way") not in ("there", "read"):
                 self.issues.add("missing platform submission")
@@ -303,6 +306,11 @@ class TaskReplay:
                 self.issues.add("missing user wait start")
 
     def finish_action(self, a):
+        if "click_witness" in a:
+            if "observation_verified" in a:
+                self.hard["verified_without_evidence"] += 1
+            if "platform_accepted" not in a or a.get("outcome") != "review":
+                self.issues.add("missing review for unobservable click")
         if "outcome" not in a or "reading" in a:
             self.issues.add("unfinished action or readback")
         a["dispatch_to_platform_accept"] = span(a, "action_dispatched", "platform_accepted")

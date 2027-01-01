@@ -9,6 +9,7 @@ public final class Actuator {
         var detail: String?
         /// 实际用的是哪种办法。记进账本，没做成时好查原因。
         var way = ""
+        var unobservable = false
     }
 
     /// 撤销所需的前像，只存内存。
@@ -63,6 +64,7 @@ public final class Actuator {
     private var prints: [String: Scan.Print] = [:]
     private var bars: [String: (pane: AX.Scroller, value: Double, place: [CGFloat])] = [:]
     /// 点击想要的结果：光标进到输入框里，或者这一行被选中。
+    private var clicks: [String: BoundClick] = [:]
     private var aims: [String: AXUIElement] = [:]
     /// 撤销之后要看的东西：文字回到了原样没有，应用重新开了没有。
     var back: [String: () -> Bool] = [:]
@@ -371,7 +373,11 @@ public final class Actuator {
         default: nil
         }
         let selectRow = hit != nil && binding.indexedRow && Self.plain(d)
-        if !selectRow, binding.form == nil {
+        let scoped = hit != nil && Self.plain(d) && binding.form == nil
+        let role = scoped ? ControlStamp.role(of:binding.identity).flatMap { ClickEffect.supported($0) ? $0 : nil } : nil
+        // Some navigation controls still use the window print to suppress
+        // an unnecessary fallback. It cannot certify the result of this click.
+        if !selectRow, binding.form == nil, role == nil || Self.harmless.contains(role ?? "") {
             prints[d.actionId] = await Scan.baseline(pid, rest: rest?.pid == pid ? rest?.print : nil)
             // 双击多半是打开或播放，控件往往不变，画面上的字才会变。
             if painted == pid || d.verb == "click" && !Self.plain(d), WindowCapture.allowed { sights[d.actionId] = try? await WindowWords.read(window) }
@@ -394,7 +400,11 @@ public final class Actuator {
                 started.insert(d.actionId)
                 return Outcome(way: "draft")
             }
-            aims[d.actionId] = hit
+            if let role {
+                clicks[d.actionId] = BoundClick(binding,element:hit,role:role,adapter:formAdapter)
+            } else {
+                aims[d.actionId] = hit
+            }
             let was = Self.reached(hit)
             if selectRow {
                 // Select exactly this row. A double click can open a document
@@ -435,7 +445,8 @@ public final class Actuator {
                 return Outcome(way: "double")
             }
             let way = try await tap(hit, window, since: prints[d.actionId], was, id: d.actionId, approval: approval)
-            return Outcome(detail: was ? L("本来就在这里", "Already here") : nil, way: way)
+            return Outcome(detail: was ? L("本来就在这里", "Already here") : nil, way: way,
+                           unobservable:clicks[d.actionId]?.unobservable == true)
         case "press_key":
             guard try await Keys.press(d.params["key"] ?? "", hold: Self.hold(d), pid: pid) else { throw AX.Failure.notFound(L("按键 \(d.params["key"] ?? "")", "key \(d.params["key"] ?? "")")) }
         default:
@@ -478,7 +489,7 @@ public final class Actuator {
     /// 只是换个地方看的控件。按两次和按一次结果相同，才谈得上重试。
     private static let harmless: Set<String> = ["AXRow", "AXOutlineRow", "AXCell", "AXRadioButton", "AXTab"]
 
-    /// 点它是为了到达某个状态，而它现在就在那个状态。按钮没有这种状态，一律看界面变化。
+    /// 点它是为了到达某个状态，而它现在就在那个状态。普通按钮另查可核对的状态。
     private static func reached(_ e: AXUIElement) -> Bool {
         guard let role: String = AX.attr(e, kAXRoleAttribute) else { return false }
         if Scan.editable.contains(role) { return AX.attr(e, kAXFocusedAttribute) ?? false }
@@ -539,7 +550,11 @@ public final class Actuator {
         }
         if Scan.editable.contains(role) {
             if was { return "there" }
-            AX.set(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            let focus = AX.set(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            // A timed-out AX request can still be executing in the target.
+            // Verify its effect without sending a second physical event.
+            if focus == .cannotComplete { return "focus?" }
+            if focus == .apiDisabled || focus == .invalidUIElement { throw AX.Failure.refused }
             for _ in 0..<6 {
                 if Self.reached(e) { return "focus" }
                 try await Task.sleep(for: .milliseconds(20))
@@ -561,7 +576,14 @@ public final class Actuator {
         case .invalidUIElement: throw AX.Failure.notFound(L("这个控件（它刚刚消失了）", "the control that just disappeared"))
         default: break
         }
-        if AX.set(e, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success {
+        if Self.harmless.contains(role) {
+            let selection = AX.set(e, kAXSelectedAttribute as CFString, kCFBooleanTrue)
+            if selection == .cannotComplete { return "select?" }
+            if selection == .apiDisabled || selection == .invalidUIElement { throw AX.Failure.refused }
+            if selection != .success {
+                guard try await poke() else { throw AX.Failure.refused }
+                return "point"
+            }
             // 收下了「选中」，不等于应用跟着换了内容；没动静就补一次真正的点击。
             if was { return "select" }
             started.insert(id)
@@ -704,6 +726,8 @@ public final class Actuator {
             } else if id.hasPrefix("ui:"), let pid = pid_t(id.dropFirst(3)) {
                 if let binding = bindings[d.actionId], let form = binding.form, form.saving {
                     out[id] = binding.sameControl() && form.verified() ? "changed" : "same"
+                } else if let result = clicks[d.actionId] {
+                    out[id] = bindings[d.actionId].map { result.matches($0) } == true ? "changed" : "same"
                 } else if let binding = bindings[d.actionId], binding.indexedRow, d.verb == "click", Self.plain(d) {
                     // A repaint anywhere else cannot prove a row selection.
                     out[id] = binding.sameControl() && binding.element.map(Self.reached) == true ? "changed" : "same"
@@ -750,6 +774,7 @@ public final class Actuator {
         prints[id] = nil
         bars[id] = nil
         aims[id] = nil
+        clicks[id] = nil
         typed[id] = nil
         started.remove(id)
         bindings[id] = nil
@@ -769,6 +794,7 @@ public final class Actuator {
         cancelCue()
         rest = nil
         started.removeAll()
+        clicks.removeAll()
         fileEffects.removeAll()
         bindings.removeAll()
         visual.removeAll()

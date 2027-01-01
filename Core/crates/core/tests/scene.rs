@@ -260,6 +260,28 @@ fn bare_approval_never_issues_a_scene_permit() {
 }
 
 #[test]
+fn unobservable_click_is_final_without_a_retry_a_timeout_or_a_late_commit() {
+    let mut c = start();
+    let mut event = proposal();
+    event["intent"]["verb"] = json!("click");
+    event["intent"]["params"] = json!({});
+    event["intent"]["target"]["role"] = json!("AXButton");
+    event["observation"]["tree"]["elements"][0]["role"] = json!("AXButton");
+    let issued = step(&mut c, event);
+    assert!(granted(&mut c, claim_request(&issued, 2006)));
+    for event in [
+        json!({"type":"platformReceipt","taskId":"t","receipt":{"actionId":"a","corrId":1,"status":"uncertain","ts":2020}}),
+        readback(),
+        json!({"type":"timerFired","taskId":"t","timer":{"timerId":1,"ts":5010}}),
+    ] {
+        assert!(!dispatched(&step(&mut c, event)));
+        assert_eq!(c.action("a").unwrap().status, ActionStatus::Uncertain);
+        assert!(c.report().verified.is_empty());
+        assert_eq!(c.report().needs_review.len(), 1);
+    }
+}
+
+#[test]
 fn early_and_expired_results_are_not_success() {
     for variant in ["early-accept", "early-read", "expired", "early-timer"] {
         let mut c = start();

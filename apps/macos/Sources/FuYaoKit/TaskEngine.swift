@@ -1620,6 +1620,7 @@ public final class TaskEngine {
         if d.verb == "open_app", let id = d.target.appId {
             return Actuator.state(ofApp: id) == "running" ? L("已启动，但没看到窗口", "Started, but no window appeared") : L("没等到它启动完成", "The app took too long to start")
         }
+        if d.verb == "click" { return L("点击已发出，没能核实目标的响应。请检查结果。", "Click sent. Check the result, as the target’s response could not be verified.") }
         if d.verb == "launch_url" { return L("没能核对浏览器当前的网址，请检查页面。", "Couldn’t verify the browser’s current URL. Check the page.") }
         if d.verb == "quit_app" { return L("它还开着，可能在等你决定要不要保存", "Still open. Check for a save prompt.") }
         return d.verb == "undo" ? L("还没看到结果，请看一眼", "The action is still pending. Check the result.") : L("已执行，但没看到变化", "Sent the action, but saw no change")
@@ -1654,7 +1655,10 @@ public final class TaskEngine {
                                                       reversible: risk[d.actionId] == "reversible")
                 }
             }
-            receipt["status"] = "accepted"
+            // AX can acknowledge a press without exposing its result.
+            // Avoid waiting for a predicate that cannot be observed.
+            receipt["status"] = out.unobservable ? "uncertain" : "accepted"
+            if out.unobservable { ledger.trace("click_witness", ["action_id":d.actionId, "outcome":"absent"]) }
             receipt["undoKind"] = out.undoKind
             if let n = out.detail { edit(d.actionId) { $0.note = n } }
             // 动作的种类、控件的种类和用的办法，没有名字也没有内容。

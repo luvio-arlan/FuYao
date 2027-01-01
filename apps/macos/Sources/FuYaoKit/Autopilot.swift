@@ -196,9 +196,11 @@ extension TaskEngine {
 
     /// Check after streamed work and between parallel calls, before another
     /// read, click or network request. A new instruction has a different turn.
-    private func requireResolvedEffects() throws {
+    private func requireResolvedEffects(forNewAction: Bool = false) throws {
         try Task.checkCancellation()
-        let pending = current.filter { $0.status == .review && !$0.light }
+        // Light navigation can be inspected and reported. An unverified
+        // press cannot authorize a second action, even in a new response.
+        let pending = current.filter { $0.status == .review && (!$0.light || (forNewAction && $0.verb == "click")) }
         guard let step = pending.first else { return }
         let text = step.note.isEmpty
             ? L("请核对「\(step.title)」的结果。", "Check the result of “\(step.title)”.")
@@ -365,6 +367,9 @@ extension TaskEngine {
                 #if DEBUG
                 inspectModelCall?(name, input)
                 #endif
+                if !["act","look","ask","finish","read_file"].contains(name) {
+                    try requireResolvedEffects(forNewAction:true)
+                }
                 switch name {
                 case _ where (mute && !["ask", "finish"].contains(name))
                     || (interaction == .ask && !["read_file", "ask", "finish"].contains(name))
@@ -467,6 +472,12 @@ extension TaskEngine {
             let shows = refresh && sees && !over
             if shows {
                 try await look(settle: true)
+                if let step = current.last, step.status == .review, step.verb == "click",
+                   let basis, let shot = seenShot, !shot.partial, basis.turned(shot,seenWords), !items.isEmpty {
+                    let note = L("页面已经换了。没有按旧画面的位置继续操作。", "The page changed. No further action used an old position.")
+                    let previous = items.last?["text"] as? String ?? ""
+                    items[items.count - 1]["text"] = previous + "\n" + note
+                }
                 if images.isEmpty { images = await peek() }
                 if !images.isEmpty {
                     let close = await closeup()
@@ -986,6 +997,7 @@ extension TaskEngine {
     /// 前一步可能已经改变了界面，先重看一眼再做下一步。
     /// 指着控件编号的，编号跟着控件走；报坐标的，说的是模型当时那张画面，页面换了就作废，不照旧位置点。
     private func next(_ step: [String: Any], _ i: Int) async throws -> (Done, Bound?) {
+        try requireResolvedEffects(forNewAction:true)
         let verb = step["do"] as? String ?? "", placed = ["click", "drag"].contains(verb) && (step["at"] ?? step["to"]) != nil
         guard placed || i > 0 && (step["target"] != nil || ["type", "key", "menu", "scroll"].contains(verb)) else { return try await perform(step) }
         try await look(settle: placed && i > 0)
@@ -1009,7 +1021,7 @@ extension TaskEngine {
         var pass = 0
         while true {
             do { return try await attempt(step) } catch let f as AX.Failure where f.passing && interaction == .auto {
-                try requireResolvedEffects()
+                try requireResolvedEffects(forNewAction:true)
                 pass += 1
                 ledger.log("step_slipped", ["pass": pass, "why": String(describing: f)])
                 guard pass < 3 else {
@@ -1168,7 +1180,9 @@ extension TaskEngine {
         case .verified:
             follow(opens, was: front)
             return Done(title: s.title, ok: true, text: s.note.isEmpty ? L("做到了，已核实", "Verified") : L("做到了，已核实（\(s.note)）", "Verified (\(s.note))"))
-        case .review: return no(L("执行了，但没有看到界面变化。先看新的界面：已经成了就往下做，没成就换个办法，不要重复这一步", "Action sent, but no change was detected. Check the new window: continue if it worked, otherwise try another way. Do not repeat this step."))
+        case .review:
+            if b.verb == "click" { return no(L("点击已发出，没有核实目标的响应。请核对，不再操作。", "Click sent, but the result is unverified. Check the target. Do not act again.")) }
+            return no(s.note.isEmpty ? L("未核实结果，请先检查。", "Check the unverified result first.") : s.note)
         case .stopped: return no(L("用户没有同意，没有执行。不要再试", "User declined. No action taken. Do not retry."))
         default: return no(s.note.isEmpty ? L("没有做成", "Unsuccessful") : s.note)
         }
@@ -1268,7 +1282,7 @@ extension TaskEngine {
         }
         switch s.status {
         case .verified: return Done(title: s.title, ok: true, text: L("做了，画面有变化", "Done, and the window changed"))
-        case .review: return no(L("做了，但没看到变化。先看新的界面：已经成了就往下做，没成就换个办法，不要重复这一步", "Done, but no change was detected. Check the new window and don’t repeat this step."))
+        case .review: return no(L("没能核实点击结果。请核对，不再操作。", "Could not verify the click. Check the result. Do not act again."))
         case .stopped: return no(L("用户没有同意，没有执行。不要再试", "User declined. No action taken. Do not retry."))
         default: return no(s.note.isEmpty ? L("没有做成", "Unsuccessful") : s.note)
         }

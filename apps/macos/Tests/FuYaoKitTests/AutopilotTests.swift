@@ -534,6 +534,54 @@ final class AutopilotTests: XCTestCase {
         XCTAssertEqual(e.answer?.unverified, 1)
     }
 
+    @MainActor private final class BackgroundUpdate: NSObject {
+        weak var board: Rehearsal?
+        var presses = 0
+        @objc func change(_ sender: NSButton) {
+            presses += 1
+            board?.status.stringValue = "同步完成"
+        }
+    }
+
+    func testUnrelatedPersistentUpdateCannotVerifyAPressOrRunItsTail() async throws {
+        let background = BackgroundUpdate()
+        let (e,r,_) = try await rehearse([act([["do":"click","target":"e7"],
+                                            ["do":"type","target":"e1","text":"不该输入"]]),bye]) { board in
+            background.board = board
+            for case let button as NSButton in board.window.contentView?.subviews ?? [] where button.title == "没反应" {
+                button.target = background
+                button.action = #selector(BackgroundUpdate.change(_:))
+            }
+        }
+        await settle(e)
+        XCTAssertEqual(background.presses,1)
+        XCTAssertEqual(r.status.stringValue,"同步完成")
+        XCTAssertEqual(r.heading.stringValue,"")
+        XCTAssertEqual(e.steps.map(\.status),[.review])
+        XCTAssertNotEqual(e.answer?.outcome,.done)
+        XCTAssertTrue(e.habits.isEmpty)
+        XCTAssertEqual(r.sent,0)
+    }
+
+    func testReplanningCannotRepeatAnUnverifiedClickInAnotherBatch() async throws {
+        let noise = BackgroundUpdate()
+        let click = act([["do":"click","target":"e7"]])
+        let (e,r,model) = try await rehearse([click,click,bye]) { board in
+            noise.board = board
+            for case let button as NSButton in board.window.contentView?.subviews ?? [] where button.title == "没反应" {
+                button.target = noise
+                button.action = #selector(BackgroundUpdate.change(_:))
+            }
+        }
+        await settle(e)
+        XCTAssertEqual(noise.presses,1)
+        XCTAssertEqual(e.steps.map(\.status),[.review])
+        XCTAssertLessThanOrEqual(model.requests.count,2)
+        XCTAssertEqual(e.answer?.outcome,.partial)
+        XCTAssertTrue(e.habits.isEmpty)
+        XCTAssertEqual(r.sent,0)
+    }
+
     @MainActor private final class Turner: NSObject {
         weak var board: Rehearsal?
         @objc func turn(_ sender: NSButton) {
