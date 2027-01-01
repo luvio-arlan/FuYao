@@ -294,6 +294,20 @@ python3 -m venv "$envdir/venv"
 
 E9b 执行 `python3 -B scripts/compare_refresh.py > "$envdir/refresh.csv"`。在新种子 720814 下，仍为 2,000 个配对块。替换第八个观察的采样时刻，在模拟器内按末段两截恒加速度轨迹求真实位置，保留同一噪声并相应缩短后续延迟。若原定采样已足够晚就不调整。60hz 和 120hz 表示在最早显示前分别留出 1/60 和 1/120 秒，未实际连接显示器。暗中跳位在原末样本和实际呈现之间均匀发生，补看只能发现已经发生的那次。迟到组把结果暗中推后 45 ms，特意不向算法报告。这个负例用于了解真实时钟失效时的代价。
 
+### 多指针选片
+
+E11a 的 [ShotAllocator](../apps/macos/Sources/FuYaoKit/ShotAllocator.swift) 只读源时间区间与整数得分，不调用平台输入。最多 65,536 个候选、32 个位置，每个位置必须填满，否则不给出草稿。锁定指向候选编号，排除只针对相应候选。来源和修订归属由上层检查。按本轮测量在 128 个候选及以下采用直接扫描，`indexed: true` 可强制比较索引路径。
+
+```sh
+d=$(mktemp -d)
+swiftc -O -whole-module-optimization -parse-as-library -swift-version 6 \
+  apps/macos/Sources/FuYaoKit/ShotAllocator.swift scripts/edit_check/Allocations.swift -o "$d/check"
+"$d/check" > "$d/allocations.csv"
+./scripts/test_portable_swift.sh --filter ShotAllocatorTests
+```
+
+合成数据种子 421955，源片段可变长、打乱输入，8 段剪辑、最小间隔 1、亮度代价系数 1。每档预热一组，21 组交替运行顺序，比较整组所选编号和总分。P95 采用向上取整的样本秩。独立拿最高分用来暴露冲突，不代表有约束的最优选片。单元测试另用种子 15072，最多九个可选片段和四个位置，穷举每个允许的有序组合。
+
 ### 单击能否核验
 
 保留原 AX 对象和角色。[BoundClick](../apps/macos/Sources/FuYaoKit/BoundClick.swift) 对普通单击检查原输入框焦点、单选项或标签的选中状态、开关的二态反转、展开状态的反转。登记过的草稿按钮要求同一表单多一次保存、全部可见值与新存档逐字节一致、提交数不变。其他区域刷新不能证明这些结果。带表单约束的操作继续用原有整组核验。
