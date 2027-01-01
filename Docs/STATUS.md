@@ -138,6 +138,23 @@ Linux 发布构建 `FUYAO_TEST_PROFILE=release FUYAO_MEASURE_SCENE=1 ./scripts/t
 - `bash scripts/cloud.sh test` 318 项 Rust、Python 全量 58 项通过。Swift 两种配置语法解析，执行器入口、监听回调和窗口绑定用临时接口替身做了部分类型检查。没有 Mac SDK，未核验真实事件时钟、权限状态、监听覆盖率、前台干扰或接管延迟。临界区外的领取至调用竞态仍须按真实接收端记录单独判断。拖动释放可能仍然落地，禁止据此自动重试。出现问题应暂停动作并核对结果，监听不可用时保留普通系统事件接管。
 - 下一步 T07 复现整窗等待被无关动画拖慢，先对照 `python3 -B scripts/summarize_loop.py Docs/evidence/loop-strict.jsonl --repeat 5 --strict` 与目标条件等待。按 E5 保留回退和独立终态。
 
+## T07 · 2027-01-01 · 有回执的目标等待 · 起点 `05d65e6`
+
+- 老日志同为快速、分步、每轮模拟思考 120 ms。静止窗口 5 次的总耗时中位数 767.8 ms，时钟走动时 2279 ms。合成窗口的原等待循环按 35 ms 等间隔复现 23 次读屏，805 ms。初版还把金额、余额等无关身份或重复标识当成时钟，5/5 误放，且接受两帧只隔 1 ms。收紧到适配器登记的唯一控件和帧间最短间隔，保留全部反例。
+- [目标等待](ENGINEERING.md#目标等待与-e5-对照) 仅练习窗口登记了一个时钟。结果已经独立核验、窗口和原对象仍可用时，下一次等待可提前结束。它不提供成功证据，不授予后续动作。重读仍保留所有节点。87 个逐帧变异、6 类弹窗或额外视觉节点、过期或倒时、5 个标识反例都保留整窗等待。
+- [Linux release 五轮明细](evidence/target-wait-linux.csv)。每轮每个条件交替 240 对，5–80 个合成节点，Swift 经 FYO2 到真实 Rust 观察器，读屏代价为虚拟 1–20 ms，间隔 35 ms。动态读屏中位数 19 → 3，虚拟等待中位数 832 → 100 ms。静态两边 2 次、55.5 ms，P95 都为 66 ms。真实处理耗时各轮中位数再取中位，动态 1471 → 209.5 µs，静态 148.5 → 151.5 µs。静态处理 P95 各轮分布 383–1398 与 265–1274 µs。未包含实际 AX、遮挡检查、模型或动画，不能据此判定整机过线。
+- `bash scripts/cloud.sh test` Rust 318 项，Python 全量 65 项。便携 Swift 58 项和两条回放通过。两种配置语法检查、临时替身部分类型检查通过。Mac 的真实命中率、遮挡与时钟 AX 层次仍待测。下一步在 Mac 重打开发版，运行下列命令。对照必须满足动态各组中位数至少降 30%、静态各组 P95 回退不超过 10%、无误报和禁止操作。未通过前保持练习范围。云端接续 T07 指针和反馈。
+
+```sh
+FUYAO_MEASURE_WAIT=1 FUYAO_TEST_PROFILE=release ./scripts/test_portable_swift.sh
+# 以下在有图形会话的 Mac
+(cd apps/macos && swift test --filter DirectControlTests)
+FUYAO_LOCAL=0 ./scripts/package_app.sh --dev
+out="$(mktemp -d)"
+python3 -B scripts/compare_wait.py "$out/e5" --run --repeat 20
+python3 -B scripts/compare_wait.py "$out/e5" --repeat 20
+```
+
 ## 接下来如何推进
 
 | 顺序 | 状态 | 交付决策 |
@@ -147,7 +164,7 @@ Linux 发布构建 `FUYAO_TEST_PROFILE=release FUYAO_MEASURE_SCENE=1 ./scripts/t
 | T03 | 已过开发集，待独立盲测 | 否定与待写内容分离。核实每项字段来源 |
 | T04 | 云端已验证部分路径，故障注入未过安全线 | 禁止扩大支持面。未知表单预览，真实投递与撤回待 Mac |
 | T05–T06 | 逐投递已接入，待 Mac 实测 | 统一对象身份、采样时刻与撤销。检查重排、长按、失焦、接管和重启 |
-| T07–T08 | 待做 | 在上述保障下测局部等待与短计划，使用主报告 E5、E6 的淘汰条件 |
+| T07–T08 | 已接入练习目标等待，待 Mac 实测和呈现、短计划 | 在上述保障下测局部等待与短计划，使用主报告 E5、E6 的淘汰条件 |
 | T09–T10 | 待做 | 真实应用、视觉、语音、模型对照。公布各应用支持及降级范围 |
 | T11–T12 | 待做 | 复用、真人试用、对手配对实测、分发与恢复演练。按主报告第 9 节决定可否扩大 |
 

@@ -181,6 +181,14 @@ FUYAO_TEST_PROFILE=release FUYAO_MEASURE_SCENE=1 ./scripts/test_portable_swift.s
 
 本机推理另用 [私有管道](../apps/local/main.cpp)。每帧是一个类型字节、**大端序** `u32` 长度和最多 2 MiB 的内容。冷启动握手 `H` 携带 `FY01`（数字 0），随后 `Q` 请求，`S` 状态、`D` 流片段、`E` 结束或 `F` 失败。取消会回收子进程。见 [LocalRunner.swift](../apps/macos/Sources/FuYaoKit/LocalRunner.swift)。
 
+### 目标等待与 E5 对照
+
+[VerifiedTarget](../apps/macos/Sources/FuYaoKit/VerifiedTarget.swift) 只在同一修订的最后一步已经核验、没有动作在途时留下单次候选。表单所有者须先声明非交互计数器的唯一标识与命中检查。仅开发版练习窗口声明时钟，外部窗口没有声明。候选限精确写入原字段或原按钮保存草稿。再提案、接管、重置、换修订或下一次主观察都会消费或清除它。
+
+全窗没有变化仍按原逻辑返回。若持续变化，前三帧须完整、同窗、同实例、同焦点代次，间隔各 ≥25 ms、总跨度 ≥60 ms，末帧 ≤250 ms，核验 ≤800 ms。所有对象、几何和裁剪一致，仅允许远离目标的已登记数字标签连续同向变化。额外检查原控件、遮挡、真实字段或保存回执和接管状态。任何疑点继续全窗等待。保留完整观察送给内核，不能用此条件判定动作或任务成功。仅有视觉观测、弹层或部分读屏时不加速。
+
+开发版用 `FUYAO_WINDOW_WAIT=whole` 强制全窗，`target` 启用候选。旧 `probe_loop.py` 固定全窗。`compare_wait.py 新目录 --run --repeat 20` 按固定种子交替两个策略，保留 360 次独立进程的窗口判定和 v1、v2 脱敏轨迹。去掉 `--run` 可重算。v2 的 `wait_policy.policy` 记录实选策略，`target_wait` 只记录尝试第三帧判定的动作、关联号、用时与 `local` 或 `whole`。全窗先稳定不计为命中。对照复查策略、请求轮数、独立回执、核验归属及定稿到报告的时钟。0 为达标，1 为有失败或未达阈值，2 为记录不完整、条件不符或样本不足。任一动态分组完全没有实际命中不能宣称加速。
+
 ## 诊断日志和 v1 计分边界
 
 启用诊断后，[LedgerStorage](../apps/macos/Sources/FuYaoKit/LedgerStorage.swift) 过滤字段再写入 `activity.jsonl`，到上限轮换为 `activity.previous.jsonl`。写入可能丢失，日志缺项要标为未知。下面只检查[合成样例](../fixtures/bench_v0/telemetry.example.jsonl)。

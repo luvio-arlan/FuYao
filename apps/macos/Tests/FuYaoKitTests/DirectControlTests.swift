@@ -153,6 +153,29 @@ final class DirectControlTests: XCTestCase {
         XCTAssertEqual(board.sent, 0)
     }
 
+    func testOnlyEnrolledUnobstructedTargetsMayIgnoreTheClock() async throws {
+        let (engine, page) = try await board()
+        let shot = try await Scan.ready(getpid())
+        let rule = try XCTUnwrap(engine.actuator.formAdapter?.wait)
+        let ticks = shot.elements.filter { rule.passiveIDs.contains($0.ident) }
+        XCTAssertEqual(ticks.count, 1)
+        XCTAssertEqual(ticks.first?.role, "AXStaticText")
+        for (name, field) in [("title", page.heading as NSView), ("save", page.saveButton as NSView)] {
+            let index = try XCTUnwrap(shot.elements.firstIndex { $0.ident.hasSuffix("." + name) })
+            let target = shot.refs[index]
+            XCTAssertTrue(rule.unobstructed(target))
+            let cover = NSButton(title: "遮挡", target: nil, action: nil)
+            cover.frame = field.frame
+            field.superview?.addSubview(cover, positioned: .above, relativeTo: field)
+            XCTAssertFalse(rule.unobstructed(target))
+            cover.removeFromSuperview()
+            XCTAssertTrue(rule.unobstructed(target))
+        }
+        XCTAssertFalse(rule.unobstructed(try XCTUnwrap(shot.windowRef)))
+        XCTAssertEqual(page.saves, 0)
+        XCTAssertEqual(page.sent, 0)
+    }
+
     func testVerifiedCombinedDraftIsSavedExactlyOnceAndUndoOnlyRestoresFields() async throws {
         let (e, r) = try await board()
         let input = "标题填入「00042」，正文填入「研发」，存个草稿，别交"

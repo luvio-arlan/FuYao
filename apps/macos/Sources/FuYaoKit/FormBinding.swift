@@ -5,9 +5,14 @@ import AppKit
 /// application is enrolled until its submission behavior has been tested.
 @MainActor
 struct FormAdapter {
+    struct Wait {
+        let passiveIDs: Set<String>
+        let unobstructed: @MainActor (AXUIElement) -> Bool
+    }
     let app: NSRunningApplication
     let read: @MainActor (Actuator.Window) -> FormSnapshot?
     let key: @MainActor (AXUIElement) -> String?
+    var wait: Wait? = nil
 }
 
 @MainActor

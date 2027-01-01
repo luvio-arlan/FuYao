@@ -24,6 +24,7 @@ public final class Rehearsal: NSObject, NSTableViewDataSource, NSComboBoxDelegat
         window.title = "留言板"
         window.isReleasedWhenClosed = false
         func place(_ v: NSView, _ r: NSRect) { v.frame = r; window.contentView!.addSubview(v) }
+        clock.setAccessibilityIdentifier("FuYao.\(instance).clock")
         status.setAccessibilityIdentifier(CompletionBinding.receiptID)
         heading.setAccessibilityLabel("标题")
         heading.setAccessibilityIdentifier("FuYao.\(instance).title")
@@ -192,7 +193,20 @@ public final class Rehearsal: NSObject, NSTableViewDataSource, NSComboBoxDelegat
         }, key: { element in
             guard let id: String = AX.attr(element, kAXIdentifierAttribute), id.hasPrefix(prefix) else { return nil }
             return String(id.dropFirst(prefix.count))
-        })
+        }, wait: .init(passiveIDs: [prefix + "clock"], unobstructed: { [weak self] element in
+            guard let self, AX.rehearsing, let root = window.contentView, window.isVisible,
+                  !window.isMiniaturized, window.attachedSheet == nil,
+                  !(window.childWindows ?? []).contains(where: { $0.isVisible }),
+                  let id: String = AX.attr(element, kAXIdentifierAttribute) else { return false }
+            let view: NSView
+            if id == prefix + "title" { view = heading }
+            else if id == prefix + "save" { view = saveButton }
+            else { return false }
+            guard view.window === window, !view.isHiddenOrHasHiddenAncestor else { return false }
+            let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+            guard let hit = root.hitTest(view.convert(center, to: nil)) else { return false }
+            return hit === view || (view === heading && hit === heading.currentEditor())
+        }))
     }
 }
 #endif

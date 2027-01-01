@@ -286,6 +286,7 @@ public final class TaskEngine {
     var consentReply: CheckedContinuation<ConsentAnswer, Never>?
     var confirmItems: [String: [String]] = [:]
     var seenShot: Scan.Shot?
+    @ObservationIgnored var recentTarget: VerifiedTarget?
     /// 控件读不出来时，从同一个窗口的画面上认出来的字。
     @ObservationIgnored var seenWords: [WindowWords.Word] = []
     /// 每个应用最近一次拿画面和控件树对账的结果。
@@ -808,6 +809,7 @@ public final class TaskEngine {
 
     public func reset() {
         deliveryGate.freeze()
+        recentTarget = nil
         basis = nil
         endWalk()
         models.runner?.reset()
@@ -864,6 +866,7 @@ public final class TaskEngine {
 
     private func interruptHands() {
         deliveryGate.freeze()
+        recentTarget = nil
         for work in executing.values { work.cancel() }
         approvalChecks.removeAll()
     }
@@ -1353,6 +1356,7 @@ public final class TaskEngine {
 
     @discardableResult
     func propose(_ verb: String, target: Target, params: [String: String] = [:], effect: String, title: String, appId: String?, payload: Data? = nil, files: FileEffects? = nil, by: String = "fastpath", observed: Actuator.Binding? = nil, source: SceneSample? = nil) -> String {
+        recentTarget = nil
         nextId += 1
         let id = String(format: "a%04d", nextId)
         steps.append(Step(id: id, turn: turn, verb: verb, title: title, appId: appId))
@@ -1410,6 +1414,9 @@ public final class TaskEngine {
                 if let submittedAt, case .revision(let id) = c {
                     if let taskId { deliveryGate.arm(taskId, revision:id) }
                     ledger.beginRevision(id, submittedAt: submittedAt)
+                    #if DEBUG || FUYAO_DEV
+                    ledger.trace("wait_policy", ["policy": VerifiedTarget.policy])
+                    #endif
                 }
                 handle(c)
             }
@@ -1687,6 +1694,7 @@ public final class TaskEngine {
             if instant || (!goal.isEmpty && goal.allSatisfy { seen[$0.0] == $0.1 }) {
                 var event: [String:Any] = ["type":"effectSignal","taskId":task]
                 var sample: SceneSample?
+                var verifiedTarget: VerifiedTarget?
                 var app = "platform"
                 if let permit = d.permit, let anchor = permit.anchor {
                     guard let binding = actuator.bindings[d.actionId],
@@ -1702,6 +1710,7 @@ public final class TaskEngine {
                     event["instrRev"] = permit.instrRev
                     event["corrId"] = d.corrId
                     sample = proof.sample
+                    verifiedTarget = VerifiedTarget(d,binding:binding,proof:proof,stops:stops)
                     app = binding.appKey
                 }
                 obsSeq += 1
@@ -1712,7 +1721,11 @@ public final class TaskEngine {
                     "actionId": d.actionId, "kind": "value_readback", "observed": observed,
                     "violated": false, "ts": UInt64(Ledger.now),
                 ] as [String: Any]
-                send(event)
+                if send(event), let verifiedTarget, steps.last?.id == d.actionId,
+                   steps.last?.status == .verified, !acting,
+                   verifiedTarget.scope.accepts(task:taskId,revision:rev,stops:stops) {
+                    recentTarget = verifiedTarget
+                }
                 return
             }
             try? await Task.sleep(for: .milliseconds(20))

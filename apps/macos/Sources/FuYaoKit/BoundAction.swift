@@ -118,6 +118,11 @@ extension Actuator {
                 && path?.current() != false
         }
 
+        var originalGeometry: Bool {
+            guard let element, let requiredFrame, let requiredFragment else { return false }
+            return AX.frame(element) == requiredFrame && displayFrame == requiredFragment
+        }
+
         var displayFrame: CGRect? {
             guard let element, let bounds = AX.frame(window.window) else { return nil }
             if let path { return path.visibleFrame(in: bounds) }

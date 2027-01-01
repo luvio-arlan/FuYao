@@ -50,7 +50,7 @@ def measure(events, output):
                 tail_ms=round(reports[-1] - verified[-1], 1) if reports and verified else None)
 
 
-def trial(folder, pace, ticking, grouping, think_ms, trace=None):
+def trial(folder, pace, ticking, grouping, think_ms, trace=None, *, wait="whole", legacy=None):
     write = dict(do="type", target="$标题", text="北岸", replace=True)
     save = dict(do="click", target="$存草稿")
     batches = {"split": [[write], [save]], "batch": [[write, save]], "false_finish": []}
@@ -64,7 +64,7 @@ def trial(folder, pace, ticking, grouping, think_ms, trace=None):
     support = folder / "support"
     support.mkdir()
     env = dict(os.environ, FUYAO_SCRIPT=str(steps), FUYAO_SUPPORT_DIR=str(support),
-               FUYAO_QUIET_UI="1", FUYAO_PANEL_CHECK="1", FUYAO_NO_CAPTURE="1")
+               FUYAO_WINDOW_WAIT=wait, FUYAO_QUIET_UI="1", FUYAO_PANEL_CHECK="1", FUYAO_NO_CAPTURE="1")
     env.pop("FAKE_LOG", None)
     with subprocess.Popen([sys.executable, str(ROOT / "scripts/fake_model.py"), str(path), "0", "0"],
                           stdout=subprocess.PIPE, text=True, env=env) as server:
@@ -93,6 +93,8 @@ quit
         # Never merge a partial run into an existing result. Preserve the raw
         # projection even when the board or the phase check fails.
         trace.write_bytes((support / "activity.v2.jsonl").read_bytes())
+    if legacy is not None:
+        legacy.write_bytes((support / "activity.jsonl").read_bytes())
     row = measure(events, run.stdout)
     if row["ticking"] != ticking:
         raise ValueError("Clock condition did not take effect")

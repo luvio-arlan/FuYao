@@ -781,10 +781,13 @@ extension TaskEngine {
 
     // MARK: 看
 
-    /// 看一眼当前窗口。`settle` 时等它安定下来：连着两眼一样才算数，最多等八百毫秒。
+    /// 保留全窗稳定检查。已核验的目标另可排除连续三帧中无关的计数变化。
     @discardableResult
     func look(settle: Bool, into fork: Brain? = nil) async throws -> [String: Any] {
         let brain = fork ?? self.brain
+        var target = fork == nil && settle && !actuator.gaze.watching ? recentTarget : nil
+        if fork == nil { recentTarget = nil }
+        var reads = [Scan.Shot]()
         guard let app = actuator.workingApp else { return [:] }
         guard !DesktopSession.unavailable else { throw AX.Failure.interrupted }
         Scan.wake(app)
@@ -796,6 +799,8 @@ extension TaskEngine {
             let shot: Scan.Shot
             do { shot = try await Scan.ready(app.processIdentifier) } catch AX.Failure.changed where Ledger.now - begun < 1500 {
                 // 正在换页或换窗口，等它停下来。
+                target = nil
+                reads.removeAll()
                 try await Task.sleep(for: .milliseconds(80))
                 continue
             }
@@ -816,6 +821,22 @@ extension TaskEngine {
             let empty = shot.elements.count < 2, waited = Ledger.now - begun
             if waited > (empty ? 1500 : 800) { break }
             if !empty, !settle || last["changed"] as? Bool == false { break }
+            if let proof = target {
+                if empty || shot.partial || actuator.gaze.watching
+                    || !proof.scope.accepts(task:taskId,revision:rev,stops:stops)
+                    || steps.last?.id != proof.action || steps.last?.status != .verified || acting {
+                    target = nil
+                    reads.removeAll()
+                } else if reads.count == 2 {
+                    let stable = proof.stable(reads[0],reads[1],shot) && deliveryGate.monitor() != nil
+                    ledger.trace("target_wait", ["action_id":proof.action,"outcome":stable ? "local" : "whole","ms":Ledger.now-begun])
+                    if stable { break }
+                    target = nil
+                    reads.removeAll()
+                } else {
+                    reads.append(shot)
+                }
+            }
             try await Task.sleep(for: .milliseconds(empty ? 60 : 35))
         }
         if fork != nil || interaction == .auto, let shot = latest {
