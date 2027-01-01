@@ -1,6 +1,11 @@
 name: Build macOS package
 on:
   workflow_dispatch:
+    inputs:
+      preview_tag:
+        description: Optional draft tag, for example v0.7.0-beta.1
+        type: string
+        required: false
 permissions:
   contents: read
 
@@ -29,7 +34,9 @@ jobs:
           cargo fetch --locked --manifest-path Core/Cargo.toml
       - name: Verify native targets and fixtures
         shell: bash
-        run: ./scripts/verify.sh 2>&1 | tee "$RUNNER_TEMP/verify.log"
+        run: |
+          ./scripts/verify.sh 2>&1 | tee "$RUNNER_TEMP/verify.log"
+          awk '/^(Rust|Swift|Python):/ { print "::notice title=Tests::" $0 }' "$RUNNER_TEMP/verify.log"
       - name: Build and inspect installer
         shell: bash
         run: ./scripts/build_distribution.sh 2>&1 | tee "$RUNNER_TEMP/image.log"
@@ -55,3 +62,35 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+
+  draft:
+    needs: package
+    if: github.ref == 'refs/heads/main' && inputs.preview_tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: FuYao-macOS-${{ github.sha }}
+          path: image
+      - name: Attach the verified pair to a new unpublished preview
+        working-directory: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.preview_tag }}
+        run: |
+          set -euo pipefail
+          images=(FuYao-*-macOS-arm64.dmg)
+          [[ ${#images[@]} == 1 && -f "${images[0]}" && ! -L "${images[0]}" ]]
+          [[ ${images[0]} =~ ^FuYao-([0-9]+[.][0-9]+[.][0-9]+)-[1-9][0-9]*-macOS-arm64[.]dmg$ ]]
+          version="${BASH_REMATCH[1]}"
+          [[ "$TAG" =~ ^v([0-9]+[.][0-9]+[.][0-9]+)-beta[.]([1-9][0-9]*)$ ]]
+          [[ "${BASH_REMATCH[1]}" == "$version" ]]
+          [[ -f SHA256SUMS && ! -L SHA256SUMS ]]
+          sha256sum "${images[0]}" | cmp - SHA256SUMS
+          gh release create "$TAG" --draft --prerelease --target "$GITHUB_SHA" \
+            --title "扶摇 $TAG · Apple 芯片预览版" --notes "macOS 26+ · arm64 · 待核对 · $GITHUB_SHA" \
+            "${images[0]}" SHA256SUMS
