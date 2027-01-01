@@ -180,4 +180,43 @@ private actor ReadLog {
         let ids = try map.propose(length: 12, roles: [.detail]).map(\.id)
         XCTAssertEqual(ids, [0,21])
     }
+
+    func testFourLogicalCursorsEachStayInTheirOwnSourceInterval() async throws {
+        let source = try film([25,128,245,68,184], hold: 219)
+        let log = ReadLog()
+        _ = try await ShotReaders.read(source, workers: 4, chunk: 16) { await log.append($0) }
+        let events = await log.events
+        let plan = try ShotReaders.Schedule(film: source, workers: 4, chunk: 16)
+        var coverage = plan
+        var flat = [Int]()
+        for (i, section) in plan.sections.enumerated() {
+            let sequence = events.filter { $0.lane == i }
+            XCTAssertEqual(sequence.flatMap(\.range), Array(section))
+            flat.append(contentsOf: section)
+        }
+        XCTAssertEqual(plan.sections.count, 4)
+        XCTAssertEqual(flat, Array(0..<source.count))
+        for event in events.dropLast() { try coverage.accept(event) }
+        XCTAssertFalse(coverage.complete)
+        try coverage.accept(XCTUnwrap(events.last))
+        XCTAssertTrue(coverage.complete)
+        XCTAssertThrowsError(try coverage.accept(XCTUnwrap(events.last)))
+        var partial = plan
+        let first = try XCTUnwrap(events.first)
+        try partial.accept(first)
+        XCTAssertThrowsError(try partial.accept(first))
+        let mismatches = [
+            ShotReaders.Progress(source: UUID(), lane: 0, range: 0..<16, completed: 16, total: source.count),
+            .init(source: source.id, lane: 4, range: 0..<16, completed: 16, total: source.count),
+            .init(source: source.id, lane: 0, range: 0..<16, completed: 16, total: 100),
+            .init(source: source.id, lane: 0, range: 1..<17, completed: 16, total: source.count),
+            .init(source: source.id, lane: 0, range: 0..<16, completed: 17, total: source.count),
+            .init(source: source.id, lane: 0, range: 0..<17, completed: 17, total: source.count)
+        ]
+        for mismatch in mismatches {
+            var clean = plan
+            XCTAssertThrowsError(try clean.accept(mismatch))
+            XCTAssertEqual(clean.completed, 0)
+        }
+    }
 }

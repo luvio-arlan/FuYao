@@ -74,7 +74,8 @@ enum ShotAllocator {
     }
 
     static func choose(_ choices: [ShotChoice], slots: Int, gap: Int = 0, continuity: Int = 1,
-                       locked: [Int:Int] = [:], excluded: Set<Int> = [], indexed: Bool = false) throws -> ShotSelection? {
+                       locked: [Int:Int] = [:], excluded: Set<Int> = [], preserving: [Int]? = nil,
+                       indexed: Bool = false) throws -> ShotSelection? {
         try Task.checkCancellation()
         guard choices.count <= 65_536, (1...32).contains(slots), (0...2_000_000_000).contains(gap),
               (0...4096).contains(continuity) else { throw Issue.invalidBatch }
@@ -88,6 +89,17 @@ enum ShotAllocator {
         guard excluded.isSubset(of: ids), locked.allSatisfy({
             (0..<slots).contains($0.key) && ids.contains($0.value) && !excluded.contains($0.value)
         }) else { throw Issue.staleChoice }
+        if let preserving {
+            guard preserving.count == slots, Set(preserving).count == slots, preserving.allSatisfy(ids.contains)
+            else { throw Issue.staleChoice }
+        }
+        // Retain as many positions as possible, then maximize the original
+        // score. One more retained position dominates the full score spread.
+        // At K <= 32 the weighted total fits comfortably in a 64-bit Int.
+        let bonus = slots * 2_000_000 + (slots - 1) * continuity * 255 + 1
+        func utility(_ x: ShotChoice, _ slot: Int) -> Int {
+            x.scores[slot] + (preserving?[slot] == x.id ? bonus : 0)
+        }
 
         let sorted = choices.filter { !excluded.contains($0.id) }.sorted {
             ($0.start, $0.end, $0.id) < ($1.start, $1.end, $1.id)
@@ -110,7 +122,7 @@ enum ShotAllocator {
             for (i, x) in sorted.enumerated() {
                 if i.isMultiple(of: 128) { try Task.checkCancellation() }
                 guard required == nil || required == x.id else { continue }
-                if slot == 0 { current[i] = x.scores[0]; continue }
+                if slot == 0 { current[i] = utility(x, 0); continue }
                 if small {
                     var best = Int.min, from = -1
                     for j in 0..<i {
@@ -120,7 +132,7 @@ enum ShotAllocator {
                         if score > best { best = score; from = j }
                     }
                     if from >= 0 {
-                        current[i] = best + x.scores[slot]
+                        current[i] = best + utility(x, slot)
                         parent[slot*n+i] = Int32(from)
                     }
                     continue
@@ -141,7 +153,7 @@ enum ShotAllocator {
                 if let brighter = high.best(through: 255-first, excluding: x.motif, shift: continuity*first),
                    brighter.beats(prior) { prior = brighter }
                 if let prior {
-                    current[i] = prior.value + x.scores[slot]
+                    current[i] = prior.value + utility(x, slot)
                     parent[slot*n+i] = Int32(prior.index)
                 }
             }
@@ -161,6 +173,8 @@ enum ShotAllocator {
             picks.append(sorted[index].id)
             index = Int(parent[slot*n+index])
         }
-        return ShotSelection(ids: picks.reversed(), score: best.value)
+        picks.reverse()
+        let kept = picks.indices.filter { preserving?[$0] == picks[$0] }.count
+        return ShotSelection(ids: picks, score: best.value - kept * bonus)
     }
 }

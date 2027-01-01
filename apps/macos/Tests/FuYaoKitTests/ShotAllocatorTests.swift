@@ -48,6 +48,40 @@ final class ShotAllocatorTests: XCTestCase {
         }
     }
 
+    func testChangingJustTheEndingPreservesTheOpeningIfPossible() throws {
+        let shots = [
+            c(0, 0, 5, 0, 100,100, [100,0]), c(1, 5, 10, 1, 100,220, [100,0]),
+            c(2, 10, 15, 2, 100,100, [0,120]), c(3, 15, 20, 3, 220,220, [0,90])
+        ]
+        let before = try XCTUnwrap(ShotAllocator.choose(shots, slots: 2))
+        XCTAssertEqual(before.ids, [0,2])
+        let recomputed = try ShotAllocator.choose(shots, slots: 2, locked: [1:3])
+        XCTAssertEqual(recomputed, ShotSelection(ids: [1,3], score: 190))
+        let revised = try ShotAllocator.choose(shots, slots: 2, locked: [1:3], preserving: before.ids)
+        XCTAssertEqual(revised, ShotSelection(ids: [0,3], score: 70))
+        let conflict = try ShotAllocator.choose(shots, slots: 2, locked: [1:3], excluded: [0], preserving: before.ids)
+        XCTAssertEqual(conflict, recomputed)
+        for invalid in [[1,1],[0,99],[1,2,3],[]] {
+            XCTAssertThrowsError(try ShotAllocator.choose(shots, slots: 2, preserving: invalid))
+        }
+    }
+
+    func testRetainedSlotsTakePriorityAtTheAllowedScoreLimits() throws {
+        var shots = [ShotChoice]()
+        for i in 0..<64 {
+            let low = i.isMultiple(of: 2)
+            let score = low ? -1_000_000 : 1_000_000
+            shots.append(c(i, i, i+1, i, 0, low ? 255 : 0, Array(repeating: score, count: 32)))
+        }
+        let previous = Array(stride(from: 0, to: 64, by: 2))
+        for indexed in [true, false] {
+            let result = try ShotAllocator.choose(shots, slots: 32, continuity: 4096, locked: [31:63],
+                                                  preserving: previous, indexed: indexed)
+            XCTAssertEqual(result?.ids, Array(previous.prefix(31)) + [63])
+            XCTAssertEqual(result?.score, -30_000_000 - 31 * 4096 * 255)
+        }
+    }
+
     func testRandomAssignmentsAgainstIndependentEnumeration() throws {
         var state: UInt64 = 15072
         func next(_ limit: Int) -> Int {
@@ -71,20 +105,35 @@ final class ShotAllocatorTests: XCTestCase {
             let tree = try ShotAllocator.choose(shots, slots: slots, gap: gap, continuity: weight,
                                                 locked: locked, excluded: excluded, indexed: true)
             XCTAssertEqual(tree, expected, "indexed trial \(i)")
+            if n >= slots {
+                let offset = i % n
+                let previous = (0..<slots).map { ($0 + offset) % n }
+                let stable = enumerate(shots, slots, gap, weight, locked, excluded, previous)
+                for indexed in [false, true] {
+                    let result = try ShotAllocator.choose(shots, slots: slots, gap: gap, continuity: weight,
+                                                          locked: locked, excluded: excluded,
+                                                          preserving: previous, indexed: indexed)
+                    XCTAssertEqual(result, stable, "preserving trial \(i)")
+                }
+            }
         }
     }
 
     /// Independent exhaustive oracle. For tied scores, compare the last
     /// choice first, then the preceding choices, all in source order.
     private func enumerate(_ candidates: [ShotChoice], _ slots: Int, _ gap: Int, _ weight: Int,
-                           _ locked: [Int:Int], _ excluded: Set<Int>) -> ShotSelection? {
+                           _ locked: [Int:Int], _ excluded: Set<Int>, _ previous: [Int]? = nil) -> ShotSelection? {
         let choices = candidates.sorted { ($0.start,$0.end,$0.id) < ($1.start,$1.end,$1.id) }
-        var best: (score: Int, path: [Int])?
+        var best: (kept: Int, score: Int, path: [Int])?
         func visit(_ path: [Int], _ value: Int) {
             if path.count == slots {
-                if let old = best, value < old.score || (old.score == value &&
-                    !path.reversed().lexicographicallyPrecedes(old.path.reversed())) { return }
-                best = (value, path)
+                let kept = path.indices.filter { choices[path[$0]].id == previous?[$0] }.count
+                if let old = best {
+                    if kept < old.kept { return }
+                    if kept == old.kept, value < old.score || (old.score == value &&
+                        !path.reversed().lexicographicallyPrecedes(old.path.reversed())) { return }
+                }
+                best = (kept, value, path)
                 return
             }
             for (index, x) in choices.enumerated() where !excluded.contains(x.id) {

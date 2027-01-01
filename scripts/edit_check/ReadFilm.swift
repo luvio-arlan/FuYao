@@ -12,7 +12,7 @@ import Foundation
     }
 
     struct Receipt: Encodable {
-        let start, end, completed: Int
+        let lane, start, end, completed: Int
         let ns: UInt64
     }
 
@@ -20,7 +20,7 @@ import Foundation
         private let started = DispatchTime.now().uptimeNanoseconds
         var entries = [Receipt]()
         func add(_ progress: ShotReaders.Progress) {
-            entries.append(Receipt(start: progress.range.lowerBound, end: progress.range.upperBound,
+            entries.append(Receipt(lane: progress.lane, start: progress.range.lowerBound, end: progress.range.upperBound,
                                    completed: progress.completed, ns: DispatchTime.now().uptimeNanoseconds - started))
         }
     }

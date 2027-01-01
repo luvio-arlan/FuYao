@@ -337,6 +337,16 @@ python3 -B scripts/compare_readers.py "$d/read" --fps 15 --lighthouse "$d/sea.mp
 
 [ShotFilm](../apps/macos/Sources/FuYaoKit/FrameOptics.swift) 限 16–320 像素宽高，1–120 整数帧率，最多 16,384 帧、256 MiB。实验统一缩到 96 × 54。[ShotReaders](../apps/macos/Sources/FuYaoKit/ShotReaders.swift) 限同时 1–16 个任务，每批 1–256 帧。越过批次只借前文，不重复记完成数。所有切点和候选编号均从第 0 帧起算。画面变化估计会受压缩、曝光、抖动和淡入淡出影响。报告中的 `plan_valid` 只证明符合这些已知结构条件。
 
+### 改口和剪辑单
+
+`ShotReaders.Schedule` 将连续批次均分成至多 16 个源区间，每区间仅一个在途任务，收到一批再继续。回执必须精确匹配来源、区间、下一个起点、长度和新总数。区间之间顺序不限。前面的 E11b 耗时表是改用分区前的基线。
+
+[EditBoard](../apps/macos/Sources/FuYaoKit/EditBoard.swift) 按原片时钟复核每段、禁用帧、锁、分镜和原始分数。最近 64 次修改可撤销或重做。任何一次成功修改都换修订号，失败原样保留。新分支清掉重做。[EditSession](../apps/macos/Sources/FuYaoKit/EditSession.swift) 用主执行器接收结果，重算在后台。换片、改口、接管后废弃旧任务和未提交的导出凭据。停止保留同一份素材已经确认的版本。输出文件要先在私有目录生成并回读，只有最终发布一步能使用单次凭据。
+
+```sh
+./scripts/test_portable_swift.sh --filter 'ShotReadersTests|EditBoardTests|EditSessionTests|ShotAllocatorTests'
+```
+
 ### 单击能否核验
 
 保留原 AX 对象和角色。[BoundClick](../apps/macos/Sources/FuYaoKit/BoundClick.swift) 对普通单击检查原输入框焦点、单选项或标签的选中状态、开关的二态反转、展开状态的反转。登记过的草稿按钮要求同一表单多一次保存、全部可见值与新存档逐字节一致、提交数不变。其他区域刷新不能证明这些结果。带表单约束的操作继续用原有整组核验。
