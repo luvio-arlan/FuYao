@@ -73,7 +73,7 @@ extension TaskEngine {
 
     /// A direct utterance never goes to a model. A model and a voice command
     /// nevertheless pass through exactly the same gate, actuator and verification.
-    func startDirect(_ p: Parsed, after previous: Task<Void, Never>?, spoken: Bool, afterClick: Bool = false, reviewDraft: Bool = false) -> Bool {
+    func startDirect(_ p: Parsed, after previous: Task<Void, Never>?, spoken: Bool, afterClick: Bool = false, reviewDraft: Bool = false, form: FormPlan? = nil) -> Bool {
         guard p.commands.contains(where: \.needsIndex) else { return false }
         if p.commands.count == 1, case .guide(let mode) = p.commands[0] {
             switch mode {
@@ -112,12 +112,13 @@ extension TaskEngine {
             default: p.commands.count == 1
             }
         }
-        guard useful else {
+        let saving = form?.action == .saveDraft
+        guard useful || saving else {
             notice = Notice(kind: .ask, text: L("请先说第一步，等我核实后再继续。", "Give the first step on its own so I can check it."))
             claim()
             return true
         }
-        let fileOnly = p.commands.allSatisfy { command in
+        let fileOnly = !saving && p.commands.allSatisfy { command in
             switch command {
             case .guide(.blankCells), .mergeSheet: true
             case .fill(let values, let sheet, let tab): interaction == .auto && (sheet || tab != nil || usesSheet(values))
@@ -134,7 +135,18 @@ extension TaskEngine {
                 for id in active { _ = try await self.settled(id) }
                 if afterClick { try await Task.sleep(for: .milliseconds(110)) }
                 let commands = try self.walkCommands(p.commands, window: anchor, spoken: spoken, clicked: afterClick)
-                if reviewDraft {
+                if saving {
+                    guard self.interaction == .auto, !self.textOnly, !reviewDraft,
+                          let anchor, self.actuator.workingApp == anchor.app, anchor.current(),
+                          !DesktopSession.unavailable, commands == p.commands,
+                          case .click = commands.last else { throw AX.Failure.changed }
+                    let values: [FieldValue]
+                    if commands.count == 1 { values = [] }
+                    else if commands.count == 2, case .fill(let fields, false, nil) = commands.first { values = fields }
+                    else { throw AX.Failure.refused }
+                    self.route = .local
+                    try await self.fillForm(values, in: anchor, saving: true)
+                } else if reviewDraft {
                     // Never send uncertain speech to the general dispatcher.
                     // Bind the whole draft first, then ask exactly once.
                     guard spoken, self.interaction == .form, commands.count == 1,
@@ -150,7 +162,7 @@ extension TaskEngine {
             } catch is CancellationError {
             } catch {
                 // 本机只认一模一样的名字。没找到或者有好几个，交给模型看着界面判断，不让用户去报编号。
-                if !Task.isCancelled, self.handsOver(error), let said = self.turnText {
+                if !Task.isCancelled, form == nil, !reviewDraft, self.handsOver(error), let said = self.turnText {
                     self.clearNumbers()
                     self.steps.removeAll { $0.turn == self.turn && $0.status == .failed }
                     self.ledger.log("handed_to_model")
@@ -158,7 +170,19 @@ extension TaskEngine {
                 }
                 if !Task.isCancelled {
                     if self.walk != nil { self.endWalk() }
-                    self.notice = Notice(kind: .attention, text: error.localizedDescription)
+                    if saving || form?.action == .fill || reviewDraft { self.goalVerified = false }
+                    var message = error.localizedDescription
+                    if error is BoundForm.Unsupported {
+                        let count = p.commands.reduce(0) { count, command in
+                            if case .fill(let fields, _, _) = command { return count + fields.count }
+                            return count
+                        }
+                        if count > 0 {
+                            message += saving ? L(" 原计划填写 \(count) 项并保存草稿。", " Plan was to fill \(count) fields and save a draft.")
+                                : L(" 原计划填写 \(count) 项。", " Plan was to fill \(count) fields.")
+                        }
+                    }
+                    self.notice = Notice(kind: .attention, text: message)
                 }
             }
             guard !Task.isCancelled else { return }

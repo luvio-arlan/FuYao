@@ -1,6 +1,6 @@
 /// Application fields can depend on each other. Both filling and restoring
-/// a group must check every target before the first write, recheck the next
-/// one after each await, and verify the final group. A failed edit is never
+/// a group must check every target before the first write, recheck both the
+/// completed prefix and pending suffix after each await. A failed edit is never
 /// retried here. External applications don't provide atomic rollback.
 @MainActor
 enum CheckedEdits {
@@ -28,16 +28,22 @@ enum CheckedEdits {
         var result = Check()
         for (i, edit) in edits.enumerated() {
             try Task.checkCancellation()
-            if i > 0, !ready(edit) { throw AX.Failure.changed }
             switch try await perform(edit) {
             case .unchanged: break
             case .verified(let id): result.writes.append(id)
             case .stopped: return nil
             }
-        }
-        for (i, edit) in edits.enumerated() {
-            try Task.checkCancellation()
-            if !matches(edit) { result.changed.append(i) }
+            for j in 0...i {
+                try Task.checkCancellation()
+                if !matches(edits[j]) { result.changed.append(j) }
+            }
+            // Preserve the IDs of verified writes. A separate, explicit undo
+            // may still be possible for the fields the user hasn't changed.
+            if !result.changed.isEmpty { return result }
+            for pending in edits.dropFirst(i + 1) {
+                try Task.checkCancellation()
+                guard ready(pending) else { throw AX.Failure.changed }
+            }
         }
         return result
     }

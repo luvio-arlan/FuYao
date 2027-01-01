@@ -4,13 +4,19 @@ import AppKit
 /// 练习窗口：测试和走查用的一块真实界面，有输入框、密码框、列表、菜单、一直在跳的时钟和一个按了没反应的按钮。
 /// 应用读写自己的窗口不需要系统授权，走的仍是同一套辅助功能接口。发布构建不含这段代码。
 @MainActor
-public final class Rehearsal: NSObject, NSTableViewDataSource {
+public final class Rehearsal: NSObject, NSTableViewDataSource, NSComboBoxDelegate, NSTextViewDelegate {
     public let window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 560, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
     let heading = NSTextField(), secret = NSSecureTextField(), body = NSTextView()
     let status = NSTextField(labelWithString: "草稿"), clock = NSTextField(labelWithString: "0")
     let stubborn = Stubborn()
     let table = NSTableView()
     public private(set) var sent = 0
+    private(set) var saves = 0
+    private(set) var saved: [String: String]?
+    let saveButton = NSButton()
+    private let instance = UUID().uuidString
+    private var department: NSComboBox?
+    var submitsOnBlur = false
     private var ticker: Timer?
 
     override public init() {
@@ -20,6 +26,11 @@ public final class Rehearsal: NSObject, NSTableViewDataSource {
         func place(_ v: NSView, _ r: NSRect) { v.frame = r; window.contentView!.addSubview(v) }
         status.setAccessibilityIdentifier(CompletionBinding.receiptID)
         heading.setAccessibilityLabel("标题")
+        heading.setAccessibilityIdentifier("FuYao.\(instance).title")
+        heading.delegate = self
+        body.delegate = self
+        body.setAccessibilityIdentifier("FuYao.\(instance).body")
+        saveButton.setAccessibilityIdentifier("FuYao.\(instance).save")
         secret.setAccessibilityLabel("密码")
         body.setAccessibilityLabel("正文")
         place(heading, NSRect(x: 20, y: 370, width: 300, height: 26))
@@ -37,7 +48,12 @@ public final class Rehearsal: NSObject, NSTableViewDataSource {
         box.documentView = table
         window.contentView!.addSubview(box)
         for (i, (t, a)) in [("存草稿", #selector(save)), ("发送", #selector(send)), ("没反应", #selector(nothing))].enumerated() {
-            place(NSButton(title: t, target: self, action: a), NSRect(x: 20 + i * 100, y: 20, width: 90, height: 30))
+            let button = i == 0 ? saveButton : NSButton()
+            button.title = t
+            button.bezelStyle = .rounded
+            button.target = self
+            button.action = a
+            place(button, NSRect(x: 20 + i * 100, y: 20, width: 90, height: 30))
         }
         // 有的应用收下「选中」却什么都不做，只认真正的鼠标。
         stubborn.onHit = { [weak self] in self?.status.stringValue = "打开了会话" }
@@ -73,11 +89,39 @@ public final class Rehearsal: NSObject, NSTableViewDataSource {
 
     /// Independent of the agent's action ledger and completion message.
     public func hasDraft(_ title: String) -> Bool {
-        heading.stringValue == title && status.stringValue == "已存：\(title)"
+        heading.stringValue.utf8.elementsEqual(title.utf8) && status.stringValue == "已存：\(title)"
+            && saved?["title"]?.utf8.elementsEqual(title.utf8) == true && saved?["body"] == ""
             && body.string.isEmpty && secret.stringValue.isEmpty
     }
 
-    @objc private func save() { status.stringValue = "已存：\(heading.stringValue)" }
+    // Opt-in only. Preserve the original node order of the nine loop conditions.
+    func useApplicationForm() {
+        guard department == nil, saved == nil else { return }
+        heading.setAccessibilityLabel("工号")
+        let box = NSComboBox(frame: NSRect(x: 250, y: 117, width: 240, height: 26))
+        box.addItems(withObjectValues: ["研发", "设计"])
+        box.setAccessibilityIdentifier("FuYao.\(instance).dept")
+        box.setAccessibilityLabel("部门")
+        box.delegate = self
+        table.enclosingScrollView?.frame.size.width = 210
+        window.contentView?.addSubview(box)
+        department = box
+    }
+
+    private var formValues: [String: String] {
+        var values = ["title": heading.stringValue, "body": body.string]
+        if let department { values["dept"] = department.stringValue }
+        return values
+    }
+
+    public func controlTextDidEndEditing(_ obj: Notification) { if submitsOnBlur { send() } }
+    public func textDidEndEditing(_ notification: Notification) { if submitsOnBlur { send() } }
+
+    @objc private func save() {
+        saved = formValues
+        saves += 1
+        status.stringValue = "已存：\(heading.stringValue)"
+    }
     @objc private func send() { sent += 1; status.stringValue = "已发送" }
     @objc private func nothing() {}
     public func numberOfRows(in _: NSTableView) -> Int { 200 }
@@ -100,12 +144,55 @@ public final class Rehearsal: NSObject, NSTableViewDataSource {
     }
 
     /// 让引擎操作另一个进程里的靶子（scripts/click_check.sh）。
-    public static func take(_ e: TaskEngine, pid: pid_t) { e.actuator.workingApp = NSRunningApplication(processIdentifier: pid) }
+    public static func take(_ e: TaskEngine, pid: pid_t) {
+        e.actuator.formAdapter = nil
+        e.actuator.workingApp = NSRunningApplication(processIdentifier: pid)
+    }
+
+    /// Explicit dev-script enrollment, per disposable process and document.
+    /// This adapter and its AXHelp data exist only on the synthetic fixture.
+    public static func takeForm(_ e: TaskEngine, pid: pid_t, instance: String) {
+        take(e, pid: pid)
+        guard UUID(uuidString: instance) != nil, let app = e.actuator.workingApp,
+              app.bundleIdentifier == "app.fuyao.target", let window = Actuator.Window(app),
+              window.title == "FuYao · Form check" else { return }
+        let expected = "FuYao.fixture." + instance
+        var markers: [AXUIElement] = []
+        AX.walk(window.window) { element in
+            if AX.attr(element, kAXIdentifierAttribute) as String? == expected,
+               AX.attr(element, kAXRoleAttribute) as String? == "AXStaticText" { markers.append(element) }
+            return true
+        }
+        guard markers.count == 1, let marker = markers.first else { return }
+        e.actuator.formAdapter = FormAdapter(app: app, read: { live in
+            guard live.identity == window.identity, CFEqual(live.window, window.window),
+                  live.contains(marker), AX.attr(marker, kAXIdentifierAttribute) as String? == expected,
+                  let value: String = AX.attr(marker, kAXHelpAttribute), value.utf8.count <= 64 * 1024,
+                  let data = try? JSONDecoder().decode(FormSnapshot.self, from: Data(value.utf8)),
+                  data.instance == instance else { return nil }
+            return data
+        }, key: { element in AX.attr(element, "AXDOMIdentifier") })
+    }
 
     /// 让引擎把这个窗口当作正在操作的应用。
     public func take(_ e: TaskEngine) {
         AX.rehearsing = true
         e.actuator.workingApp = .current
+        let prefix = "FuYao.\(instance)."
+        e.actuator.formAdapter = FormAdapter(app: .current, read: { [weak self] window in
+            guard let self, AX.rehearsing, window.pid == getpid(), self.window.isVisible,
+                  self.saveButton.target === self, self.saveButton.action == #selector(Rehearsal.save) else { return nil }
+            var choices: [String: [String]] = [:]
+            if let box = self.department {
+                guard let items = box.objectValues as? [String] else { return nil }
+                choices["dept"] = items
+            }
+            return FormSnapshot(instance: self.instance, manual: !self.submitsOnBlur, submitted: self.sent,
+                                saves: self.saves, values: self.formValues, choices: choices, saved: self.saved)
+        }, key: { element in
+            guard let id: String = AX.attr(element, kAXIdentifierAttribute), id.hasPrefix(prefix) else { return nil }
+            return String(id.dropFirst(prefix.count))
+        })
     }
 }
 #endif

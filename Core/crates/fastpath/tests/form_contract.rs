@@ -205,3 +205,108 @@ fn field_binding_never_confuses_attachments_or_quoted_restrictions() {
         assert_eq!(json!(t)["form"]["explicitLimit"], false);
     }
 }
+
+#[test]
+fn fields_and_save_share_one_bounded_draft_with_no_submit() {
+    for line in [
+        "工号填 00042，部门填研发，存个草稿，别交",
+        "工号填入「00042」，部门填入研发，存为草稿",
+        "请先不要提交，工号填入00042，部门填研发，存成草稿。",
+    ] {
+        let t = resolve(line, &Context::default(), Scope::Auto);
+        let v = json!(t);
+        assert_eq!(v["form"]["action"], "saveDraft", "{line} {t:?}");
+        assert_eq!(v["form"]["allowSubmit"], false);
+        assert_eq!(v["form"]["values"].as_array().map(Vec::len), Some(2));
+        assert_eq!(
+            json!(t.parsed.commands),
+            json!([{"kind":"fill","fields":[{"label":"工号","text":"00042"},{"label":"部门","text":"研发"}],"sheet":false},
+                {"kind":"click","label":"保存草稿"}])
+        );
+    }
+}
+
+#[test]
+fn draft_never_executes_a_subset_or_consumes_quoted_instructions() {
+    one(
+        "备注填入「工号填 00042，存个草稿」，别交",
+        "备注",
+        "工号填 00042，存个草稿",
+    );
+    for line in [
+        "工号填入00042，部门随便，存个草稿，别交",
+        "工号填入00042，提交，存个草稿，别交",
+        "工号填入00042，别存草稿",
+        "工号填入00042，存草稿后再发送，别交",
+        "工号填入00042，先别写部门，存个草稿，别交",
+        "工号填入00042，存成草稿，存个草稿，别交",
+    ] {
+        let t = resolve(line, &Context::default(), Scope::Auto);
+        let v = json!(t);
+        assert_eq!(v["form"]["action"], "preview", "{line} {t:?}");
+        assert!(t.parsed.commands.is_empty(), "{line} {t:?}");
+    }
+}
+
+#[test]
+fn concise_draft_requests_stay_local_without_changing_titled_model_control() {
+    for line in [
+        "保存草稿",
+        "只存草稿",
+        "先存成草稿",
+        "存个草稿",
+        "存一份草稿",
+        "Save draft",
+        "Save as a draft.",
+    ] {
+        let t = resolve(line, &Context::default(), Scope::Auto);
+        assert_eq!(json!(t)["form"]["action"], "saveDraft", "{t:?}");
+        assert_eq!(t.parsed.commands.len(), 1);
+    }
+    for line in [
+        "在留言板里以北岸为题存一份草稿",
+        "Save a draft titled River",
+    ] {
+        let t = resolve(line, &Context::default(), Scope::Auto);
+        assert!(t.parsed.commands.is_empty(), "{t:?}");
+        assert_eq!(t.scope, Scope::Auto);
+    }
+}
+
+#[test]
+fn neither_auxiliary_verbs_nor_implicit_file_scope_can_expand_a_draft() {
+    for line in [
+        "不要去保存或提交",
+        "请别擅自改动部门",
+        "工号登记0001，部门写研发，不要去保存或提交",
+        "填写工号1111，但不要尝试保存",
+        "只指给我看，存一份草稿",
+    ] {
+        let t = resolve(line, &Context::default(), Scope::Auto);
+        assert_eq!(json!(t)["form"]["action"], "preview", "{t:?}");
+    }
+    let files = Context {
+        has_attachments: true,
+        ..Context::default()
+    };
+    for line in ["保存草稿，别提交", "标题填入123，存成草稿，别交"] {
+        let t = resolve(line, &files, Scope::Auto);
+        assert!(t.parsed.commands.is_empty(), "{t:?}");
+    }
+}
+
+#[test]
+fn an_unfinished_qualification_cannot_be_stripped_to_authorize_saving() {
+    for line in [
+        "工号填00042，保存草稿，但",
+        "工号填00042，保存草稿，但是",
+        "工号填00042，保存草稿，",
+        "保存草稿 but",
+        "保存草稿 and",
+        "部门填研发，存个草稿；",
+    ] {
+        let t = resolve(line, &Context::default(), Scope::Auto);
+        assert_eq!(json!(t)["form"]["action"], "preview", "{t:?}");
+        assert!(t.parsed.commands.is_empty());
+    }
+}

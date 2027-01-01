@@ -18,6 +18,7 @@ struct CompletionGoal: Decodable, Equatable, Sendable {
     struct Readback {
         var values: [String?] = []
         var savedTitle: String?
+        var noSubmission = false
         var document: String?
     }
 
@@ -39,7 +40,7 @@ struct CompletionGoal: Decodable, Equatable, Sendable {
             let matches = zip(fields, actual.values).filter { field, value in
                 value?.utf8.elementsEqual(field.text.utf8) == true
             }.count
-            let saved = kind == .draft && fields.count == 1 && matches == 1
+            let saved = kind == .draft && actual.noSubmission && fields.count == 1 && matches == 1
                 && actual.savedTitle?.utf8.elementsEqual(fields[0].text.utf8) == true
             return Check(matched: matches + (saved ? 1 : 0),
                          missing: fields.count - matches + (kind == .draft && !saved ? 1 : 0))
@@ -65,7 +66,7 @@ struct CompletionGoal: Decodable, Equatable, Sendable {
         } else {
             switch kind {
             case .draft:
-                if complete { text = L("已核对标题和草稿保存状态。", "Verified the title and saved draft.") }
+                if complete { text = L("已核对标题和草稿保存状态，未提交。", "Verified the title and saved draft. Nothing submitted.") }
                 else if check.matched == 1 { text = L("标题已核对，草稿保存状态还需确认。", "Title verified. Please check whether the draft was saved.") }
                 else { text = L("未能核实这份草稿，请检查标题和保存状态。", "Couldn’t verify this draft. Check the title and save status.") }
             case .fields:

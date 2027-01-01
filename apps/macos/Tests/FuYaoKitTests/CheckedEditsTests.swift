@@ -3,6 +3,31 @@ import XCTest
 
 @MainActor
 final class CheckedEditsTests: XCTestCase {
+    func testNoFurtherWriteOnceAPreviousValueHasChanged() async throws {
+        var values = ["", "", ""]
+        let check = try await CheckedEdits.run([0, 1, 2], ready: { values[$0].isEmpty }, perform: { i in
+            values[i] = "wanted"
+            if i == 1 { values[0] = "edited by user" }
+            return .verified(String(i))
+        }, matches: { values[$0] == "wanted" })
+        XCTAssertEqual(values, ["edited by user", "wanted", ""])
+        XCTAssertEqual(check?.writes, ["0", "1"])
+        XCTAssertEqual(check?.changed, [0])
+    }
+
+    func testLaterTargetChangingBeforeItsTurnAlsoStopsIntermediateWrites() async throws {
+        var values = ["", "", ""]
+        do {
+            _ = try await CheckedEdits.run([0, 1, 2], ready: { values[$0].isEmpty }, perform: { i in
+                values[i] = "wanted"
+                if i == 0 { values[2] = "edited by user" }
+                return .verified(String(i))
+            }, matches: { values[$0] == "wanted" })
+            XCTFail("Obsolete plan")
+        } catch AX.Failure.changed {}
+        XCTAssertEqual(values, ["wanted", "", "edited by user"])
+    }
+
     func testLatePageChangeIsNeitherRewrittenNorReportedAsSuccess() async throws {
         var form = ["", "", "不覆盖"]
         let wanted = ["林青", "Jamie 🌊", "不覆盖"]
@@ -55,7 +80,10 @@ final class CheckedEditsTests: XCTestCase {
         let report = try await CheckedEdits.run([0, 1, 2], ready: { _ in true }, perform: { i in
             order.append(i)
             return i == 1 ? .stopped : .verified(String(i))
-        }, matches: { _ in XCTFail("No success check after a stopped operation"); return false })
+        }, matches: { i in
+            XCTAssertEqual(order, [0], "No success check after a stopped operation")
+            return i == 0
+        })
         XCTAssertNil(report)
         XCTAssertEqual(order, [0, 1])
     }

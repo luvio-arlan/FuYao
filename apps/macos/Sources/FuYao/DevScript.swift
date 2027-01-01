@@ -220,6 +220,11 @@ enum DevScript {
                     let n = arg.split(separator: " ").compactMap { Double($0) }
                     guard n.count == 4 else { print("drag expects x y dx dy"); break }
                     await Self.drag(d.panel, from: CGPoint(x: n[0], y: Double(d.panel.frame.height) - n[1]), by: CGVector(dx: n[2], dy: -n[3]))
+                case "workForm":
+                    let parts = arg.split(separator: "|")
+                    if parts.count == 2, let pid = pid_t(parts[0]) {
+                        Rehearsal.takeForm(d.engine, pid: pid, instance: String(parts[1]))
+                    }
                 case "work": Rehearsal.take(d.engine, pid: pid_t(arg)!)
                 case "foregroundFixture":
                     // Match the production precondition for guide overlays.

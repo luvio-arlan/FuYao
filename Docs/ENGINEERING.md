@@ -115,6 +115,30 @@ python3 -B scripts/check_form_constraints.py
 
 以上只评首次决策、数据来源和跨语言契约。真实表单使用下游执行与独立回读检查。
 
+### 练习表单与独立判定
+
+`saveDraft` 最多包含一组 `fill` 和终止的单次 `click`，由宿主作为一份计划处理。写入前先绑定所有目标与保存控件。每次投递前核实已写栏、待写栏、未涉及栏、可选项、文档身份和提交计数。产生新草稿需要保存次数恰增一且内容逐字节相同。原本已经满足可零投递。撤回按反序恢复本次实际写入的字段，不删除草稿。当前只在开发版显式登记自有练习窗口和一次性测试靶子。未知页面即便识别出“保存草稿”也保留预览。单独的普通听写、明确点击、工作簿编辑各有自己的授权与核对路径。
+
+Linux 可用 WebKitGTK 4.1 的 Python GI 接口、GTK 3、Xvfb 和 Swift 6.2 以上运行以下隔离实验。使用 [同一份离线网页](../scripts/click_check/Form.html)，只加载合成数据，不访问外部站点。注入脚本使用 DOM 聚焦、赋值和点击。脚本的 `--baseline` 只移除这张惰性测试页的前置判断。默认检查包括负例在内的观测是否符合预期，错误退出 2。`--strict` 另要求所有组零提交。故意在保存时偷偷发起提交的反例目前会令严格模式退出 1。网页的 CSP 和提交监听器拦截实际发送。
+
+```sh
+./scripts/build_rust.sh release
+out="$(mktemp -d)"
+swiftc -parse-as-library apps/macos/Sources/FuYaoKit/FormTransaction.swift \
+  scripts/click_check/Transaction.swift -o "$out/check"
+xvfb-run -a python3 -B scripts/probe_webkit.py --checker "$out/check" --baseline
+xvfb-run -a python3 -B scripts/probe_webkit.py --checker "$out/check" --strict
+```
+
+在已有签名证书、辅助功能许可和空闲图形会话的 Mac 上运行。跨进程脚本会占用前台。只有开发脚本的 `workForm` 能按测试进程与文档实例登记临时靶子。不要把网页自行给出的安全标记当成线上授权。
+
+```sh
+(cd apps/macos && swift test --filter 'DirectControlTests|InterruptionTests|AutopilotTests|FormTransactionTests')
+./scripts/click_check.sh --forms
+./scripts/click_check.sh --drafts
+./scripts/click_check.sh --blur
+```
+
 ### FYO1 窗口观察帧
 
 [Swift 编码](../apps/macos/Sources/FuYaoKit/ObservationFrame.swift) 与 [Rust 解析](../Core/crates/ffi/src/observation.rs) 通过 `fuya_agent_observe` 交换借用字节。所有多字节整数用小端序，字符串是 `u32` 字节数加 UTF-8 数据，无 NUL 尾符。

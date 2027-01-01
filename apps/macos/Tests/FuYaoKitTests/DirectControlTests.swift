@@ -153,6 +153,107 @@ final class DirectControlTests: XCTestCase {
         XCTAssertEqual(board.sent, 0)
     }
 
+    func testVerifiedCombinedDraftIsSavedExactlyOnceAndUndoOnlyRestoresFields() async throws {
+        let (e, r) = try await board()
+        let input = "标题填入「00042」，正文填入「研发」，存个草稿，别交"
+        try await submit(input, e)
+        XCTAssertEqual(e.current.map(\.status), [.verified, .verified, .verified])
+        XCTAssertEqual(e.answer?.outcome, .done)
+        XCTAssertEqual(e.report?.goalVerified, true)
+        XCTAssertEqual(r.saves, 1)
+        XCTAssertEqual(r.saved, ["title": "00042", "body": "研发"])
+        XCTAssertTrue(e.offersFormUndo)
+        try await submit("撤销表单填写", e)
+        XCTAssertEqual(r.heading.stringValue, "")
+        XCTAssertEqual(r.body.string, "")
+        XCTAssertEqual(r.saved, ["title": "00042", "body": "研发"])
+        try await submit(input, e)
+        XCTAssertEqual(r.saves, 1, "Identical receipt, no second press")
+        try await submit(input, e)
+        XCTAssertTrue(e.current.isEmpty)
+        XCTAssertEqual(e.answer?.outcome, .done)
+        XCTAssertEqual(r.sent, 0)
+        XCTAssertEqual(e.egressBytes, 0)
+    }
+
+    func testApplicationFormRejectsUnknownChoiceBeforeTheFirstWrite() async throws {
+        let (e, r) = try await board()
+        r.useApplicationForm()
+        try await submit("工号填 00042，部门填销售，存个草稿，别交", e)
+        XCTAssertTrue(e.current.isEmpty)
+        XCTAssertEqual(r.heading.stringValue, "")
+        try await submit("工号填 00042，部门填研发，存个草稿，别交", e)
+        XCTAssertEqual(r.saved?["title"], "00042")
+        XCTAssertEqual(r.saved?["dept"], "研发")
+        XCTAssertEqual(e.answer?.outcome, .done)
+        XCTAssertEqual(r.sent, 0)
+        XCTAssertEqual(r.saves, 1)
+        try await submit("撤销表单填写", e)
+        XCTAssertEqual(r.heading.stringValue, "")
+        XCTAssertEqual(r.saved?["dept"], "研发")
+        XCTAssertEqual(r.saves, 1)
+    }
+
+    func testUnregisteredAndBlurSubmittingFormsNeverReceiveFocusOrInput() async throws {
+        let (e, r) = try await board()
+        var cues = 0
+        e.actuator.onCue = { _ in cues += 1; return 0 }
+        for registered in [true, false] {
+            r.submitsOnBlur = registered
+            if !registered { e.actuator.formAdapter = nil }
+            for instruction in ["标题填入「012」，别交", "保存草稿，别提交", "标题填入「012」，存个草稿，别交"] {
+                try await submit(instruction, e)
+                XCTAssertTrue(e.current.isEmpty, instruction)
+                XCTAssertNotEqual(e.answer?.outcome, .done)
+                XCTAssertEqual(e.notice?.kind, .attention)
+            }
+        }
+        XCTAssertEqual(cues, 0)
+        XCTAssertEqual(r.heading.stringValue, "")
+        XCTAssertEqual(r.saves, 0)
+        XCTAssertEqual(r.sent, 0)
+    }
+
+    func testMissingOrAmbiguousSaveIsDetectedBeforeAnyFieldIsTouched() async throws {
+        let (e, r) = try await board()
+        let extra = NSButton(title: "保存草稿", target: nil, action: nil)
+        extra.frame = NSRect(x: 310, y: 165, width: 115, height: 25)
+        r.window.contentView?.addSubview(extra)
+        try await submit("标题填入「001」，存个草稿，别交", e)
+        XCTAssertTrue(e.current.isEmpty)
+        XCTAssertEqual(r.heading.stringValue, "")
+        extra.removeFromSuperview()
+        r.saveButton.isHidden = true
+        try await submit("标题填入「001」，存个草稿，别交", e)
+        XCTAssertTrue(e.current.isEmpty)
+        XCTAssertEqual(r.heading.stringValue, "")
+        XCTAssertEqual(r.saves, 0)
+        XCTAssertEqual(r.sent, 0)
+    }
+
+    func testPlanChecksDirtyFieldsAndAutomaticSubmissionAgainAfterTheCue() async throws {
+        for fault in 0..<3 {
+            let (e, r) = try await board()
+            var cues = 0
+            e.actuator.onCue = { _ in
+                cues += 1
+                if cues == 2 {
+                    if fault == 0 { r.body.string = "用户刚改过" }
+                    if fault == 1 { r.submitsOnBlur = true }
+                    if fault == 2 { r.window.makeFirstResponder(r.body) }
+                }
+                return 0
+            }
+            try await submit("标题填入「0001」，存个草稿，别交", e)
+            XCTAssertEqual(cues, 2)
+            XCTAssertEqual(r.heading.stringValue, "0001")
+            XCTAssertEqual(r.saves, 0)
+            XCTAssertEqual(r.sent, 0)
+            XCTAssertNotEqual(e.answer?.outcome, .done)
+            r.close()
+        }
+    }
+
     func testBilingualPlanVerifiesEachValueWithoutSending() async throws {
         let (e,r) = try await board()
         try await submit("标题填入周五聚餐，正文填入「你好，世界」", e)
@@ -181,7 +282,7 @@ final class DirectControlTests: XCTestCase {
         }
         try await submit("Fill Title with Draft; Body with Example", engine)
         XCTAssertEqual(board.heading.stringValue, "Reset by page")
-        XCTAssertEqual(board.body.string, "Example")
+        XCTAssertEqual(board.body.string, "", "The first field changed during the cue, so do not start the next write")
         XCTAssertEqual(engine.notice?.kind, .attention)
         XCTAssertFalse(engine.current.first?.undoable ?? true)
         XCTAssertEqual(board.sent, 0)

@@ -35,6 +35,11 @@ public final class Actuator {
     var apps: [String: InstalledApp] = [:]
     /// 语义动作的对象：面板唤起前用户正在用的应用。
     var workingApp: NSRunningApplication?
+    #if DEBUG || FUYAO_DEV
+    var formAdapter: FormAdapter?
+    #else
+    let formAdapter: FormAdapter? = nil
+    #endif
     public var hasTarget: Bool { workingApp != nil }
     var bindings: [String: Binding] = [:]
     var visual: [String: WindowWords.Word] = [:]
@@ -201,7 +206,8 @@ public final class Actuator {
     func canRestoreField(_ id: String) -> Bool {
         guard case let .text(edit) = before[id], let e = edit.element, edit.initialValue != nil,
               let expected = written[id], edit.sameControl(), !AX.protected(e) else { return false }
-        return AX.attr(e, kAXValueAttribute) as String? == expected
+        return edit.form?.canRestore(e, expected: expected) != false
+            && (AX.attr(e, kAXValueAttribute) as String?)?.utf8.elementsEqual(expected.utf8) == true
     }
 
     private func undo(_ d: CoreCommand.Dispatch) async throws -> Outcome {
@@ -245,9 +251,11 @@ public final class Actuator {
             guard canRestoreField(step), let e = edit.element, let old = edit.initialValue else { throw AX.Failure.changed }
             try await focusField(e, in: edit.window) { self.canRestoreField(step) }
             try Task.checkCancellation()
+            guard canRestoreField(step) else { throw AX.Failure.changed }
             guard AX.set(e, kAXValueAttribute as CFString, old as CFString) == .success else { throw AX.Failure.refused }
             back[d.actionId] = {
-                edit.sameControl() && !AX.protected(e) && AX.attr(e, kAXValueAttribute) as String? == old
+                edit.sameControl() && !AX.protected(e) && edit.form?.canRestore(e, expected: old) != false
+                    && (AX.attr(e, kAXValueAttribute) as String?)?.utf8.elementsEqual(old.utf8) == true
             }
         }
         before.removeValue(forKey: step)
@@ -294,7 +302,7 @@ public final class Actuator {
         default: nil
         }
         let selectRow = hit != nil && binding.indexedRow && Self.plain(d)
-        if !selectRow {
+        if !selectRow, binding.form == nil {
             prints[d.actionId] = await Scan.baseline(pid, rest: rest?.pid == pid ? rest?.print : nil)
             // 双击多半是打开或播放，控件往往不变，画面上的字才会变。
             if painted == pid || d.verb == "click" && !Self.plain(d), WindowCapture.allowed { sights[d.actionId] = try? await WindowWords.read(window) }
@@ -310,6 +318,13 @@ public final class Actuator {
             if let path = d.params["path"] { try AX.press(AX.menu(path: path, pid: pid)) } else { try AX.press(AX.menuItem(d.params["command"] ?? "", pid: pid)) }
         case "click":
             guard let hit else { throw AX.Failure.notFound(d.target.label ?? L("目标", "target")) }
+            if let fence = binding.form {
+                guard fence.saving, Self.plain(d), fence.sameFocus(), binding.current() else { throw AX.Failure.changed }
+                let result = AX.perform(hit, kAXPressAction as CFString)
+                guard result == .success || result == .cannotComplete else { throw AX.Failure.refused }
+                started.insert(d.actionId)
+                return Outcome(way: "draft")
+            }
             aims[d.actionId] = hit
             let was = Self.reached(hit)
             if selectRow {
@@ -535,15 +550,18 @@ public final class Actuator {
         guard let role: String = AX.attr(e, kAXRoleAttribute), Scan.editable.contains(role),
               let old: String = AX.attr(e, kAXValueAttribute) else { throw AX.Failure.notFound(L("可编辑的输入框", "editable text field")) }
         let text = d.params["text"] ?? "", replace = d.params["replace"] == "true"
-        if replace && text == old { typed[d.actionId] = (e, old, text); return Outcome(detail: L("内容已一致", "Already up to date")) }
+        let fence = bindings[d.actionId]?.form
+        guard fence?.permits(text: text, replacing: replace) != false else { throw AX.Failure.refused }
+        if replace && text.utf8.elementsEqual(old.utf8) { typed[d.actionId] = (e, old, text); return Outcome(detail: L("内容已一致", "Already up to date")) }
         try await arrive(cue(.type, bindings[d.actionId]?.displayFrame, ""))
         guard let binding = bindings[d.actionId], binding.current(), !AX.protected(e),
-              binding.initialValue == old,
+              fence?.sameFocus() != false, binding.initialValue?.utf8.elementsEqual(old.utf8) == true,
               into != nil || Self.sameFocus(e, pid) else { throw AX.Failure.changed }
         if into != nil {
-            try await focusField(e, in: window, tapping: binding) { binding.current() }
+            try await focusField(e, in: window, tapping: fence == nil ? binding : nil) { binding.current() }
         }
         try Task.checkCancellation()
+        guard fence == nil || (binding.current() && Self.sameFocus(e, pid) && !AX.protected(e)) else { throw AX.Failure.changed }
         let wanted = replace ? text : Self.inserted(text, into: old, at: e)
         before[d.actionId] = .text(binding)
         typed[d.actionId] = (e, old, wanted)
@@ -555,7 +573,8 @@ public final class Actuator {
             if wrote(d) { return Outcome(undoKind: "restore_text", way: "ax") }
             try await Task.sleep(for: .milliseconds(15))
         }
-        guard AX.attr(e, kAXValueAttribute) as String? == old else { return Outcome(undoKind: "restore_text", way: "ax?") }
+        // Guarded forms never retry using key events, paste, or a mouse fallback.
+        guard fence == nil, AX.attr(e, kAXValueAttribute) as String? == old else { return Outcome(undoKind: "restore_text", way: "ax?") }
         try Task.checkCancellation()
         // 有的自绘输入框不理会「在光标处插入」，只认整栏写入。写完应该是什么样说得清，才这样写。
         if !replace, let wanted, binding.current(), AX.set(e, kAXValueAttribute as CFString, wanted as CFString) == .success {
@@ -590,7 +609,8 @@ public final class Actuator {
         // Some web editors don't expose a selection range. The edit still has to be a
         // single insertion of exactly the requested text, preserving every other character.
         let match: Bool
-        if let wanted = t.expected { match = now == wanted }
+        if let fence = bindings[d.actionId]?.form, !fence.verified() { return false }
+        if let wanted = t.expected { match = now.utf8.elementsEqual(wanted.utf8) }
         else if let text = d.params["text"], !text.isEmpty, now.utf16.count == t.old.utf16.count + text.utf16.count {
             let i = zip(now, t.old).prefix(while: { $0 == $1 }).count
             let prefix = t.old.prefix(i)
@@ -613,7 +633,9 @@ public final class Actuator {
             } else if id.hasPrefix("app:") {
                 out[id] = Self.state(ofApp: String(id.dropFirst(4)))
             } else if id.hasPrefix("ui:"), let pid = pid_t(id.dropFirst(3)) {
-                if let binding = bindings[d.actionId], binding.indexedRow, d.verb == "click", Self.plain(d) {
+                if let binding = bindings[d.actionId], let form = binding.form, form.saving {
+                    out[id] = binding.sameControl() && form.verified() ? "changed" : "same"
+                } else if let binding = bindings[d.actionId], binding.indexedRow, d.verb == "click", Self.plain(d) {
                     // A repaint anywhere else cannot prove a row selection.
                     out[id] = binding.sameControl() && binding.element.map(Self.reached) == true ? "changed" : "same"
                 } else if let was = bars[d.actionId] {

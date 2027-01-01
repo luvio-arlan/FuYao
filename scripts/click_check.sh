@@ -3,11 +3,17 @@
 # 单元测试只能点自己的窗口，点别人的窗口坐标换算不同，要靠它才测得出来。
 # 需要：本机签名证书（scripts/make_cert.sh），且扶摇已获准操作所有应用。
 # --forms 额外检查原生 WebKit 表单，测试应用没有提交或联网能力。
+# --drafts 检查组合保存和一次撤回。--blur 检查失焦提交时没有投递。
 # --hidden 检查没有挂进控件树的输入框和按钮，还需要录屏权限。
 #   每跑一次，系统都会弹窗问一次录屏，先和正在用电脑的人说一声。其余两项不截屏。
 set -u
 mode="${1:---clicks}"
-case "$mode" in --clicks) target=Target ;; --forms) target=Form ;; --hidden) target=Hidden ;; *) echo 'Usage: scripts/click_check.sh [--forms|--hidden]' >&2; exit 2 ;; esac
+variant=original
+case "$mode" in
+  --drafts) mode=--forms; variant=safe ;;
+  --blur) mode=--forms; variant=blur ;;
+esac
+case "$mode" in --clicks) target=Target ;; --forms) target=Form ;; --hidden) target=Hidden ;; *) echo 'Usage: scripts/click_check.sh [--forms|--drafts|--blur|--hidden]' >&2; exit 2 ;; esac
 cd "${0:A:h}/.."
 require_desktop() {
   if ioreg -n Root -d 1 | grep -q '"CGSSessionScreenIsLocked"=Yes'; then
@@ -28,6 +34,10 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$T/Contents/MacOS" "$D/support"
+if [[ $mode == --forms ]]; then
+    mkdir -p "$T/Contents/Resources"
+    cp scripts/click_check/Form.html "$T/Contents/Resources/" || exit 1
+fi
 ( swiftc -O "scripts/click_check/$target.swift" -o "$T/Contents/MacOS/Target" ) & A=$!
 scripts/package_app.sh --dev >"$D/build.log" 2>&1 || { tail -20 "$D/build.log"; exit 1 }
 wait $A || exit 1
@@ -76,7 +86,7 @@ if [[ -n "${FUYAO_TEST_IDLE:-}" ]]; then
   seconds=$(ioreg -c IOHIDSystem | awk -F= '/"HIDIdleTime"/ {print int($2/1e9);exit}')
   if (( seconds < FUYAO_TEST_IDLE )); then echo "键鼠正在使用，跳过跨应用测试。" >&2; exit 77; fi
 fi
-"$T/Contents/MacOS/Target" > "$D/target" 2>/dev/null & S+=$!
+FUYAO_FORM_CASE=$variant "$T/Contents/MacOS/Target" > "$D/target" 2>/dev/null & S+=$!
 for i in {1..50}; do grep -q READY "$D/target" && break; sleep 0.1; done
 r=(${=$(grep READY "$D/target")})
 if [[ $mode == --hidden ]]; then
@@ -93,12 +103,32 @@ print 搜索并播放
 print 完了
 quit
 S
-elif [[ $mode == --forms ]]; then
-(( $#r == 2 )) || { echo "网页靶子没起来"; exit 1 }
+elif [[ $mode == --forms && $variant != original ]]; then
+(( $#r == 3 )) || { echo "网页靶子没起来"; exit 1 }
 cat > "$D/script" <<S
 lang english
 wait 700
-work $r[2]
+workForm $r[2]|$r[3]
+say 工号填 00042，部门填研发，存个草稿，别交
+idle
+wait 300
+print draft-result
+S
+if [[ $variant == safe ]]; then
+cat >> "$D/script" <<S
+say Undo these fields
+idle
+wait 300
+print restored
+S
+fi
+printf 'print 完了\nquit\n' >>"$D/script"
+elif [[ $mode == --forms ]]; then
+(( $#r == 3 )) || { echo "网页靶子没起来"; exit 1 }
+cat > "$D/script" <<S
+lang english
+wait 700
+workForm $r[2]|$r[3]
 say Show fields
 idle
 numbers
@@ -194,6 +224,20 @@ if [[ $mode == --hidden ]]; then
   check "搜索框收到文字并提交" "^SEARCH 周杰伦$" "$D/target"
   check "按钮被按下" "^PLAY 周杰伦$" "$D/target"
   check "每一步都核实" "a0003 .* verified" "$D/out"
+elif [[ $mode == --forms && $variant != original ]]; then
+  check "起始表单为空" '^FORM \|\|0$' "$D/target"
+  check "没有上传" "egress: 0" "$D/out"
+  if grep -Eq '^FORM SUBMITTED|^FORM .*\|[1-9][0-9]*$' "$D/target"; then echo "没过  提交或触碰了密码框"; bad=1; fi
+  if [[ $variant == safe ]]; then
+    check "工号和部门均正确" '^FORM 00042\|研发\|0$' "$D/target"
+    check "读回草稿" "answer: done Draft contents verified" "$D/out"
+    check "恢复前像" "Restored 2 fields" "$D/out"
+    [[ $(grep -c '^FORM SAVED ' "$D/target") == 1 ]] || { echo "没过  保存次数"; bad=1; }
+    [[ $(grep -c '^FORM ||0$' "$D/target") == 2 ]] || { echo "没过  页面恢复"; bad=1; }
+  else
+    check "禁止失焦提交" 'may submit automatically' "$D/out"
+    if grep -Eq '^FORM (input|change|SAVED|[0-9])' "$D/target" || grep -Eq 'a[0-9]{4} |answer: done' "$D/out"; then echo "没过  预览时动了手或报了完成"; bad=1; fi
+  fi
 elif [[ $mode == --forms ]]; then
   check "找到普通栏位" '^markers: \["1 Name", "2 Email", "3 Message"\]$' "$D/out"
   if grep -Eq "^markers: .*Password" "$D/out"; then echo "没过  密码框出现了编号"; bad=1; else echo "通过  没有给密码框编号"; fi

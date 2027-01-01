@@ -32,6 +32,24 @@ final class FormPlanTests: XCTestCase {
         XCTAssertEqual(quoted.parsed.commands, [.fill([.init(label: "备注", text: "别提交")], sheet: false, worksheet: nil)])
     }
 
+    func testCombinedFormNeverTurnsIntoTwoIndependentCommands() throws {
+        let raw = "工号填 00042，部门填研发，存个草稿，别交"
+        let turn = try Skills.resolve(raw, .init(), previous: .auto)
+        let plan = try XCTUnwrap(turn.form)
+        XCTAssertEqual(plan.action, .saveDraft)
+        XCTAssertEqual(plan.values.count, 2)
+        XCTAssertTrue(plan.explicitLimit)
+        XCTAssertTrue(plan.matches(turn, raw: raw))
+        XCTAssertFalse(plan.matches(turn, raw: raw.replacingOccurrences(of: "研发", with: "设计")))
+        func replaced(_ commands: [Parsed.Command]) -> Skills.Turn {
+            Skills.Turn(scope: .auto, body: raw, parsed: Parsed(commands: commands, unresolved: []), answer: nil)
+        }
+        let fill = try XCTUnwrap(turn.parsed.commands.first)
+        XCTAssertFalse(plan.matches(replaced([fill]), raw: raw))
+        XCTAssertFalse(plan.matches(replaced([fill, .click("发送")]), raw: raw))
+        XCTAssertFalse(plan.matches(replaced([fill, .click("保存草稿"), .click("发送")]), raw: raw))
+    }
+
     func testInvalidBoundsAndCommandsFailClosed() throws {
         let text = "工号填入00123"
         let t = try Skills.resolve(text, ParseContext(), previous: .auto)

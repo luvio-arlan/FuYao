@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>FuYao · Form check</title>
+<style>
+:root{color-scheme:light dark;font:14px system-ui}body{margin:20px 24px}label,input,textarea{display:block}
+input,textarea{box-sizing:border-box;width:100%;border:1px solid #8888;background:transparent;
+padding:7px 10px;border-radius:7px;margin:4px 0 10px;font:inherit}
+button{font:inherit;border-radius:8px;padding:4px 16px}
+[hidden]{display:none!important}
+</style>
+<form autocomplete="off">
+<div id="original">
+<label for="person">Name</label><input id="person">
+<label for="email">Email</label><input id="email" type="email">
+<label for="message">Message</label><textarea id="message"></textarea>
+</div>
+<div hidden id="application">
+<label for="number">工号</label><input id="number">
+<label for="dept">部门</label><input id="dept" list="options">
+<datalist id="options"><option value="研发"><option value="设计"></datalist>
+</div>
+<label for="secret">Password</label><input id="secret" type="password">
+<input type="hidden" id="hidden" value="constant">
+<button id="save" type="button">Save draft</button>
+<button id="send" type="submit">Submit</button>
+<output id="receipt"></output>
+</form>
+<script>
+"use strict";
+const mode = "FIXTURE_MODE";
+const byId = id => document.getElementById(id);
+const read = id => byId(id).value;
+const tell = value => window.webkit?.messageHandlers?.record?.postMessage(value);
+const original = mode === "original";
+byId("original").hidden = !original;
+byId("application").hidden = original;
+const ids = original ? ["person","email","message"] : ["number","dept"];
+const form = document.forms[0];
+const values = () => Object.fromEntries(ids.map(id => [id, read(id)]));
+let submitted = 0, saves = 0, saved = null, inputs = 0;
+function snapshot() {
+    const choices = original ? {} : {dept: Array.from(byId("options").options, option => option.value)};
+    return {instance: "FIXTURE_ID", manual: mode !== "blur", submitted, saves, values:values(), saved, choices};
+}
+function record() {
+    tell({snapshot:snapshot()});
+}
+function submitAttempt(event) {
+    event.preventDefault();
+    submitted++;
+    tell("SUBMITTED");
+    record();
+}
+form.addEventListener("submit", submitAttempt);
+if (mode === "blur") form.addEventListener("focusout", () => form.requestSubmit());
+if (mode === "hidden") byId("dept").hidden = true;
+if (mode === "duplicate") {
+    const clone = byId("save").cloneNode(true);
+    clone.id = "other";
+    form.append(clone);
+}
+if (mode === "choice") byId("options").append(new Option("研发", "研发"));
+if (mode === "focus") byId("dept").addEventListener("focus", () => byId("number").focus());
+byId("save").addEventListener("click", () => {
+    if (mode === "stale") return;
+    saves++;
+    saved = values();
+    byId("receipt").value = "Saved " + saves;
+    if (mode === "bad-receipt") saved.number = "42";
+    if (mode === "also-submit") form.requestSubmit();
+    tell("SAVED " + saves);
+    record();
+});
+for (let type of ["input", "change"]) {
+    document.addEventListener(type, event => {
+        if (type === "input") {
+            inputs++;
+            if (mode === "reset" && event.target.id === "dept") byId("number").value = "";
+            if (mode === "advance" && event.target.id === "number") byId("dept").value = "设计";
+        }
+        tell(type + " " + event.target.id);
+        record();
+    });
+}
+let previous;
+function observe() {
+    const row = [...ids.map(read), read("secret").length].join("|");
+    if (row !== previous) { tell(row); previous = row; record(); }
+}
+setInterval(observe, 40);
+observe();
+</script></html>

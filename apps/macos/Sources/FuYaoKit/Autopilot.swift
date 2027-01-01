@@ -49,6 +49,16 @@ extension TaskEngine {
 
     public enum ConsentAnswer: Sendable { case once, always, wordsOnly, no }
 
+    /// Inherited by the streaming queue and by the ordinary action path.
+    /// Each conversation owns a separate limit. Cancellation never releases
+    /// a queued child into another conversation's broader mode.
+    @MainActor
+    private final class ModelFormLimit {
+        @TaskLocal static var active: ModelFormLimit?
+        var restricted = false
+        var binding: CompletionBinding?
+    }
+
     private struct Bound {
         var verb: String
         var target: Target?
@@ -120,7 +130,11 @@ extension TaskEngine {
                 files = try await AttachmentScope.verified(text, available: materials,
                                                     previous: talking ? conversationFiles : nil, answering: !allowRecall)
             }
-            try await converse(p, &record, files: files)
+            let limit = ModelFormLimit()
+            limit.restricted = continuingGoal || (!underway.isEmpty && Skills.completionGoal(underway).kind == .draft)
+            try await ModelFormLimit.$active.withValue(limit) {
+                try await converse(p, &record, files: files)
+            }
         } catch let issue as UnresolvedEffects {
             // A previous action may have taken effect. Do not ask the model
             // for another route or send a post-action screen in this turn.
@@ -130,6 +144,12 @@ extension TaskEngine {
                 seenShot = nil
                 answer = Answer(text: issue.message, outcome: .partial, unverified: issue.count)
                 if spoken, micLive { voice.say(issue.message) }
+            }
+        } catch let refusal as BoundForm.Unsupported {
+            if !Task.isCancelled {
+                discardModelClaim()
+                notice = Notice(kind: .attention, text: refusal.localizedDescription)
+                if spoken, micLive { voice.say(refusal.localizedDescription) }
             }
         } catch let issue as AttachmentScope.Issue {
             if !Task.isCancelled {
@@ -236,9 +256,20 @@ extension TaskEngine {
         var sees: Bool { interaction != .ask && wants && !mute && actuator.workingApp.map { AX.may($0.bundleIdentifier) } ?? false }
         if sees {
             try await look(settle: false)
-            record.binding = CompletionBinding(record.goal, app: actuator.workingApp, shot: seenShot)
+            record.binding = CompletionBinding(record.goal, app: actuator.workingApp, shot: seenShot, adapter: actuator.formAdapter)
+        }
+        if let limit = ModelFormLimit.active {
+            if record.goal.kind == .draft || record.goal.kind == .fields ||
+                (record.goal.kind == .unresolved && (record.text.contains("草稿") || record.text.lowercased().contains("draft"))) {
+                limit.restricted = true
+            }
+            limit.binding = record.binding
         }
         if interaction == .form, !sees || seenShot?.windowRef == nil { throw AX.Failure.noWindow }
+        if interaction == .form {
+            guard let app = actuator.workingApp, let window = Actuator.Window(app) else { throw AX.Failure.noWindow }
+            _ = try BoundForm(window, actuator.formAdapter)
+        }
         let pre = current.filter { $0.status == .verified }.map(\.title)
         // 控件说不清的窗口，把画面一并给会看图的模型。没许可过就先问一次，只问一次。
         func peek() async -> [String] {
@@ -336,7 +367,8 @@ extension TaskEngine {
                 switch name {
                 case _ where (mute && !["ask", "finish"].contains(name))
                     || (interaction == .ask && !["read_file", "ask", "finish"].contains(name))
-                    || (interaction == .guide && !["act", "look", "ask", "finish"].contains(name)):
+                    || ((interaction == .guide || ModelFormLimit.active?.restricted == true)
+                        && !["act", "look", "ask", "finish"].contains(name)):
                     record.failures.append(L("仅发送文字，未执行操作。", "Text only. No action taken."))
                     say(L("仅回答用户的问题，不能操作窗口或文件。", "Only answer the question. No window or file actions are allowed."), error: true)
                 case "act":
@@ -966,7 +998,12 @@ extension TaskEngine {
         try Task.checkCancellation()
         let b: Bound
         do { b = try bind(step) }
-        catch let issue as ControlClarification { throw issue }
+        catch let issue as ControlClarification {
+            if ModelFormLimit.active?.restricted == true {
+                return (Done(title: L("草稿", "Draft"), ok: false, text: L("请核对草稿目标，未执行本步。", "Check the draft target. No action taken on this step.")), nil)
+            }
+            throw issue
+        }
         catch let issue as Brain.Refusal where issue.text == "target_outside_request" {
             // Never follow a guessed ID onto a new page, or continue another
             // parallel call after its target changed under this response.
@@ -1007,6 +1044,12 @@ extension TaskEngine {
             let n = pad.erase(b.params["name"])
             sketched(L("擦掉了屏幕上的画", "Erased the drawing"))
             return n > 0 ? Done(title: b.title, ok: true, text: L("擦掉了 \(n) 样", "Erased \(n)")) : no(L("屏幕上没有这个名字的画", "Nothing by that name is drawn."))
+        }
+        var formFence: FormFence?
+        if let limit = ModelFormLimit.active, limit.restricted {
+            guard b.target != nil, let fence = limit.binding?.fence(verb: b.verb, params: b.params, shot: seenShot, raw: b.raw)
+            else { return no(L("未执行。草稿只允许指定内容、原表单和一次保存。", "Skipped. Only the requested content, original form and one draft save are allowed.")) }
+            formFence = fence
         }
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let id: String
@@ -1079,6 +1122,7 @@ extension TaskEngine {
             } else if b.verb == "type" || b.target != nil {
                 throw AX.Failure.changed
             }
+            binding.form = formFence
             let goal = b.verb == "type" ? ("text:\(b.target?.ref ?? "focused")", "present") : ("ui:\(app.processIdentifier)", "changed")
             seen(target)
             let submits = b.verb == "press_key" && ["return", "enter"].contains(b.params["key"] ?? "")

@@ -102,6 +102,7 @@ extension TaskEngine {
         guard !original.shot.partial, original.shot.refs.indices.contains(raw),
               let entry = original.items.first(where: { $0.raw == raw }), entry.editable,
               !entry.label.isEmpty, !AX.sensitiveName(entry.label) else { throw AX.Failure.changed }
+        let form = try BoundForm(window, actuator.formAdapter)
         let item = original.guideItem(entry)
         guard let element = item.element, window.current(), window.contains(element), !AX.protected(element),
               let old: String = AX.attr(element, kAXValueAttribute),
@@ -117,23 +118,10 @@ extension TaskEngine {
         guard actuator.workingApp == window.app, window.current() else { throw AX.Failure.changed }
         let fresh = try await index(window)
         guard !fresh.shot.partial, let live = item.resolve(in: fresh), live.editable,
-              window.contains(element), !AX.protected(element), AX.attr(element, kAXValueAttribute) as String? == old
+              window.contains(element), !AX.protected(element), (AX.attr(element, kAXValueAttribute) as String?)?.utf8.elementsEqual(old.utf8) == true
         else { throw AX.Failure.changed }
-        phase = .working
-        let target = Target(kind: "element", ref: "local-\(live.raw)", label: live.label, role: live.role, appId: window.app.bundleIdentifier)
-        guard var binding = Actuator.Binding(window.app, target: target, verb: "type", ref: element),
-              binding.matches(original.shot, raw: raw, typing: true),
-              binding.matches(fresh.shot, raw: live.raw, typing: true) else { throw AX.Failure.changed }
-        seen(target)
-        let id = propose("type", target: target, params: ["text":value, "replace":"true"],
-                         effect: EffectID.equals([("text:\(live.raw)", "present")]),
-                         title: L("填写「\(label)」", "Fill \(label)"), appId: target.appId, observed: binding)
-        let result = try await settled(id)
-        guard result.status == .verified else {
-            notice = Notice(kind: .attention, text: L("未核实填写结果，请检查。", "I couldn’t verify that field. Please check it."))
-            return
-        }
-        lastForm = FormReceipt(turn: turn, pid: window.pid, ids: [id])
-        notice = Notice(text: L("已核对「\(label)」，尚未提交。", "Checked \(label). Nothing submitted."))
+        var edit = try FieldEdit(entry: live, element: element, old: old, value: value, shot: fresh.shot, window: window)
+        guard edit.binding.matches(original.shot, raw: raw, typing: true) else { throw AX.Failure.changed }
+        try await writeFields([edit], on: form, proposedByModel: false)
     }
 }

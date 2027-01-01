@@ -103,21 +103,32 @@ pub(crate) fn constrain(raw: &str, ctx: &Context, mut turn: Turn) -> Turn {
                 sheet: false,
                 worksheet: None,
             },
+            tail @ ..,
         ] if screen && !fields.is_empty() => {
+            let save = matches!(tail, [Command::Click { label }] if fuyacontrol::draft::label(&fuyacontrol::key(label)));
             let spans: Option<Vec<_>> = fields.iter().map(|f| source(raw, &f.text)).collect();
-            if let Some(spans) = spans
+            if (tail.is_empty() || save)
+                && let Some(spans) = spans
                 && spans.windows(2).all(|pair| pair[0].end <= pair[1].start)
             {
                 plan.values = spans;
-                turn.scope = Scope::Form;
-                Fill
+                if save {
+                    SaveDraft
+                } else {
+                    turn.scope = Scope::Form;
+                    Fill
+                }
             } else {
                 Preview
             }
         }
         [Command::RequestField { .. }] => RequestField,
         [Command::Click { label }] if fuyacontrol::draft::label(&fuyacontrol::key(label)) => {
-            SaveDraft
+            if screen {
+                SaveDraft
+            } else {
+                Preview
+            }
         }
         _ if limits.no_submit => Preview,
         _ => return turn,

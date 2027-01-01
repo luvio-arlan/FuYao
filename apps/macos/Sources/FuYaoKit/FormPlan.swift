@@ -20,25 +20,30 @@ struct FormPlan: Decodable, Sendable {
         if action == .preview {
             return values.isEmpty && (turn.scope == .guide || turn.scope == .form && commands.isEmpty)
         }
-        guard turn.parsed.unresolved.isEmpty, commands.count == 1 else { return false }
-        switch (action, commands[0]) {
-        case (.fill, .fill(let fields, false, nil)):
-            guard turn.scope == .form, values.count == fields.count, (1...24).contains(fields.count) else { return false }
-            let input = Array(raw.utf8)
-            var previousEnd = 0
-            for (field, source) in zip(fields, values) {
-                guard source.start >= previousEnd, source.start < source.end, source.end <= input.count,
-                      input[source.start..<source.end].elementsEqual(field.text.utf8) else { return false }
-                previousEnd = source.end
-            }
+        guard turn.parsed.unresolved.isEmpty else { return false }
+        switch action {
+        case .preview: return false
+        case .requestField:
+            guard turn.scope == .form, values.isEmpty, commands.count == 1,
+                  case .requestField = commands[0] else { return false }
             return true
-        case (.requestField, .requestField):
-            return turn.scope == .form && values.isEmpty
-        case (.saveDraft, .click(let name)):
-            return turn.scope == .auto && values.isEmpty &&
-                Skills.matchControls(["保存草稿"], labels: [name], fields: false) == [[0]]
-        default:
-            return false
+        case .fill:
+            guard turn.scope == .form, commands.count == 1 else { return false }
+        case .saveDraft:
+            guard turn.scope == .auto, (1...2).contains(commands.count),
+                  case .click(let name) = commands.last,
+                  Skills.matchControls(["保存草稿"], labels: [name], fields: false) == [[0]] else { return false }
+            if commands.count == 1 { return values.isEmpty }
         }
+        guard case .fill(let fields, false, nil) = commands.first,
+              values.count == fields.count, (1...24).contains(fields.count) else { return false }
+        let input = Array(raw.utf8)
+        var previousEnd = 0
+        for (field, source) in zip(fields, values) {
+            guard source.start >= previousEnd, source.start < source.end, source.end <= input.count,
+                  input[source.start..<source.end].elementsEqual(field.text.utf8) else { return false }
+            previousEnd = source.end
+        }
+        return true
     }
 }

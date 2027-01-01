@@ -506,6 +506,12 @@ public final class TaskEngine {
         phase = .idle
         begin(text, source: source, submittedAt: submittedAt)
         (answer, question, recalled, route) = (nil, nil, nil, .none)
+        if instruction.form?.action == .saveDraft, interaction != .auto {
+            route = .local
+            notice = Notice(kind: .ask, text: L("当前模式不允许保存草稿。没有操作窗口。", "This mode cannot save drafts. No action taken."))
+            claim()
+            return
+        }
         if preview && requested.canDriveDesktop {
             route = .local
             notice = Notice(kind: .ask, text: L("没有填写或提交。请分别说出字段和要填写的内容。", "Nothing filled or submitted. Specify each field and the value to enter."))
@@ -525,7 +531,7 @@ public final class TaskEngine {
             return
         }
         if parsed.unresolved.isEmpty {
-            if !startDirect(parsed, after: before, spoken: source == "voice", reviewDraft: !suggestion.isEmpty) {
+            if !startDirect(parsed, after: before, spoken: source == "voice", reviewDraft: !suggestion.isEmpty, form: instruction.form) {
                 run(parsed, continuing: preparing)
                 if !preparingReport { claim() }
                 else if source == "voice" { spokenReportTurn = turn }

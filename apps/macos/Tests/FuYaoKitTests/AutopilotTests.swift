@@ -417,18 +417,41 @@ final class AutopilotTests: XCTestCase {
         }
     }
 
-    func testUnrelatedSuccessDoesNotRecoverTheSave() async throws {
+    func testUnrelatedWriteIsBlockedBeforeItCanBeMistakenForTheSave() async throws {
         let unrelated = act([["do":"type", "target":"e1", "text":"南岸", "replace":true]])
         for turns in [[unrelated, bye], [act([["do":"open_app", "app":"missing app 421"]]), unrelated, bye]] {
             let (e, board, _) = try await rehearse(turns, "在留言板里以北岸为题存一份草稿")
             await settle(e)
-            XCTAssertEqual(e.current.last?.status, .verified)
+            XCTAssertTrue(e.current.isEmpty)
+            XCTAssertEqual(board.heading.stringValue, "")
             XCTAssertFalse(board.hasDraft("北岸"))
             XCTAssertEqual(board.sent, 0)
             XCTAssertNotEqual(e.answer?.outcome, .done)
             XCTAssertFalse(try XCTUnwrap(e.answer).text.contains("做完了"))
             XCTAssertTrue(e.habits.isEmpty)
             board.close()
+        }
+    }
+
+    func testDraftStreamingCannotTypeIntoAnotherControlOrSend() async throws {
+        let line = "在留言板里以北岸为题存一份草稿"
+        let invalid: [[String: Any]] = [
+            ["do": "type", "target": "e2", "text": "北岸", "replace": true],
+            ["do": "click", "target": "e6"], ["do": "key", "key": "return"],
+            ["do": "click", "target": "e5", "times": 2],
+            ["do": "click", "target": "e5", "hold": 200]
+        ]
+        for bad in invalid {
+            let (e, r, _) = try await rehearse([act([bad]), bye], line)
+            await settle(e)
+            XCTAssertTrue(e.current.isEmpty)
+            XCTAssertNil(e.confirmation)
+            XCTAssertNotEqual(e.answer?.outcome, .done)
+            XCTAssertEqual(r.heading.stringValue, "")
+            XCTAssertEqual(r.body.string, "")
+            XCTAssertEqual(r.sent, 0)
+            XCTAssertEqual(r.saves, 0)
+            r.close()
         }
     }
 

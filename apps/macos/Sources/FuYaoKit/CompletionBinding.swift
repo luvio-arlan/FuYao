@@ -7,6 +7,9 @@ struct CompletionBinding {
     private let window: Actuator.Window
     private let fields: [Actuator.Binding]
     private let receipt: AXUIElement?
+    private let form: BoundForm
+    private let plan: FormTransaction
+    private let button: Actuator.Binding?
 
     // Local AX contract. Never accept a web page's text, a transient toast,
     // an editable value or another process imitating this identifier.
@@ -23,27 +26,56 @@ struct CompletionBinding {
         return shot.refs[i]
     }
 
-    init?(_ goal: CompletionGoal, app: NSRunningApplication?, shot: Scan.Shot?) {
+    init?(_ goal: CompletionGoal, app: NSRunningApplication?, shot: Scan.Shot?, adapter: FormAdapter?) {
         guard let expected = goal.fields, !expected.isEmpty, let app, let shot, !shot.partial,
               let window = Actuator.Window(app), window.matches(shot),
+              let form = try? BoundForm(window, adapter),
               goal.window == nil || goal.window == window.title else { return nil }
         let groups = ControlIndex(shot).matches(expected.map(\.label), fields: true)
         var bindings: [Actuator.Binding] = []
+        var changes: [FormChange] = []
         var used = Set<Int>()
-        for group in groups {
+        for (expected, group) in zip(expected, groups) {
             guard group.count == 1, let entry = group.first, used.insert(entry.raw).inserted,
                   shot.refs.indices.contains(entry.raw) else { return nil }
             let element = shot.refs[entry.raw]
             let target = Target(kind: "element", label: entry.label, role: entry.role, appId: app.bundleIdentifier)
             guard !AX.protected(element),
                   var binding = Actuator.Binding(app, target: target, verb: "type", ref: element),
-                  binding.matches(shot, raw: entry.raw, typing: true) else { return nil }
+                  binding.matches(shot, raw: entry.raw, typing: true), let old = binding.initialValue,
+                  let change = try? form.change(element, old: old, to: expected.text) else { return nil }
+            changes.append(change)
             bindings.append(binding)
         }
-        guard bindings.count == expected.count else { return nil }
+        guard bindings.count == expected.count,
+              let plan = FormTransaction(before: form.initial, changes: changes) else { return nil }
+        self.form = form
+        self.plan = plan
+        if goal.kind == .draft {
+            guard let (_, button) = try? form.saveButton(in: ControlIndex(shot)) else { return nil }
+            self.button = button
+        } else { button = nil }
         self.window = window
         fields = bindings
         receipt = goal.kind == .draft ? Self.receipt(in: shot) : nil
+    }
+
+    /// A proposal may only advance the original plan, including when the
+    /// first streamed step arrives before the provider closes the response.
+    func fence(verb: String, params: [String: String], shot: Scan.Shot?, raw: Int?) -> FormFence? {
+        guard let shot, !shot.partial, window.matches(shot), let raw, shot.refs.indices.contains(raw) else { return nil }
+        let element = shot.refs[raw]
+        if verb == "type", let text = params["text"],
+           let i = fields.firstIndex(where: { $0.element.map { CFEqual(element, $0) } == true }),
+           fields[i].current(), button?.current() != false {
+            let fence = FormFence(form, plan, completed: i)
+            return fence.ready(element) && fence.permits(text: text, replacing: params["replace"] == "true") ? fence : nil
+        }
+        guard verb == "click", params.isEmpty, let button, let old = button.element, CFEqual(element, old),
+              button.current(), let (_, fresh) = try? form.saveButton(in: ControlIndex(shot)),
+              let live = fresh.element, CFEqual(old, live) else { return nil }
+        let fence = FormFence(form, plan, completed: fields.count)
+        return fence.ready(element) ? fence : nil
     }
 
     func read(_ goal: CompletionGoal) async -> CompletionGoal.Readback {
@@ -57,14 +89,16 @@ struct CompletionBinding {
                   binding.sameControl(), !AX.protected(element) else { return nil }
             return AX.attr(element, kAXValueAttribute)
         }
+        let state = form.read()
         var saved: String?
-        if let receipt, let fresh = Self.receipt(in: shot), CFEqual(fresh, receipt),
+        if plan.saved(state), button?.sameControl() == true, let receipt, let fresh = Self.receipt(in: shot), CFEqual(fresh, receipt),
            window.contains(receipt), let text: String = AX.attr(receipt, kAXValueAttribute),
            text.hasPrefix("已存：") {
             saved = String(text.dropFirst(3))
         }
         guard window.current() else { return .init() }
-        return .init(values: values, savedTitle: saved)
+        guard state != nil else { return .init() }
+        return .init(values: values, savedTitle: saved, noSubmission: true)
     }
 }
 

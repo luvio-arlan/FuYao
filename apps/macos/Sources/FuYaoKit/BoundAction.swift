@@ -6,6 +6,7 @@ extension Actuator {
     @MainActor
     struct Binding {
         let window: Window
+        var form: FormFence?
         let element: AXUIElement?
         let pinnedFocus: Bool
         let identity: [String]
@@ -164,8 +165,9 @@ extension Actuator {
                 } else if now != nil { return false }
             }
             guard let element else { return true }
+            if let form, !form.ready(element) { return false }
             if let requiredFrame, AX.frame(element) != requiredFrame { return false }
-            if let initialValue, AX.attr(element, kAXValueAttribute) as String? != initialValue { return false }
+            if let initialValue, (AX.attr(element, kAXValueAttribute) as String?)?.utf8.elementsEqual(initialValue.utf8) != true { return false }
             if let insertion {
                 guard let range = AX.selection(element), range.location == insertion.location, range.length == insertion.length else { return false }
             }

@@ -6,7 +6,16 @@ use super::{Command, Context, fields, prefix, suffix};
 pub(crate) fn draft_only(text: &str, context: &Context) -> Option<crate::Turn> {
     use crate::{Parse, Scope, Turn};
     let line = text.trim_end_matches(['。', '.', '！', '!', ' ']);
-    let body = prefix(
+    // A partial ASR turn may end at the very start of a condition. Only
+    // trim connectors that precede a fully parsed restriction below.
+    if (line.ends_with(['，', ',', ';', '；', '、'])
+        || suffix(line, &["但", "但是", " and", " but"]).is_some())
+        && let Some(rest) = fuyacontrol::draft::outside(line)
+        && (rest.contains("草稿") || rest.to_ascii_lowercase().contains("draft"))
+    {
+        return Some(Turn::read_only(Scope::Form, text));
+    }
+    let limited = prefix(
         line,
         &["填写完先不提交，", "填好先别提交，", "只填不提交，"],
     )
@@ -21,8 +30,10 @@ pub(crate) fn draft_only(text: &str, context: &Context) -> Option<crate::Turn> {
     .or_else(|| {
         let lower = line.to_ascii_lowercase();
         line.get(..fuyacontrol::draft::before_limit(&lower)?.len())
-    })?
-    .trim_end_matches(['，', ',', '。', '.', ' ', ';', '；']);
+    });
+    let body = limited
+        .unwrap_or(line)
+        .trim_end_matches(['，', ',', '。', '.', ' ', ';', '；']);
     let body = suffix(body, &[" but", " and", "但", "但是"])
         .unwrap_or(body)
         .trim_end_matches(['，', ',', ' ']);
@@ -69,8 +80,52 @@ pub(crate) fn draft_only(text: &str, context: &Context) -> Option<crate::Turn> {
     {
         return None;
     }
-    let draft = draft_name(&low);
-    if let Some(name) = draft {
+    // Only a complete, separate, final save clause can extend a fill.
+    // Segmentation honors quotes. A truncated or ambiguous prefix must
+    // never authorize the save by itself.
+    let parts = super::segments(body)?;
+    if parts.len() > 1
+        && let Some(last) = parts.last()
+        && let Some(label) = draft_name(&last.to_ascii_lowercase())
+    {
+        if context.has_attachments
+            || !context.tables.is_empty()
+            || context.quote_lens.is_some()
+            || context.todo_lens.is_some()
+        {
+            return Some(Turn::read_only(Scope::Guide, text));
+        }
+        let edits = body
+            .strip_suffix(last)?
+            .trim_end()
+            .strip_suffix(['，', ',', ';', '；', '、', '\n'])?;
+        let Some(
+            fill @ Command::Fill {
+                sheet: false,
+                worksheet: None,
+                ..
+            },
+        ) = fields(edits, context)
+        else {
+            return Some(Turn::read_only(Scope::Form, text));
+        };
+        return Some(Turn {
+            scope: Scope::Auto,
+            body: text.to_owned(),
+            form: None,
+            answer: None,
+            parsed: Parse {
+                commands: vec![
+                    fill,
+                    Command::Click {
+                        label: label.to_owned(),
+                    },
+                ],
+                unresolved: vec![],
+            },
+        });
+    }
+    if let Some(name) = draft_name(&low) {
         return Some(Turn {
             scope: Scope::Auto,
             body: text.to_owned(),
@@ -84,6 +139,7 @@ pub(crate) fn draft_only(text: &str, context: &Context) -> Option<crate::Turn> {
             },
         });
     }
+    limited?;
     if let Some(turn) = missing_value(body, context).or_else(|| super::declared(body, context)) {
         return Some(turn);
     }
@@ -137,7 +193,7 @@ fn form_name(text: &str) -> bool {
 /// The entire affirmative clause must be a save operation. It may name a
 /// form, not an arbitrary target, and must not leave another action behind.
 fn draft_name(text: &str) -> Option<&'static str> {
-    let s = text.strip_prefix('先').unwrap_or(text);
+    let s = prefix(text, &["先只", "先", "只"]).unwrap_or(text);
     let s = suffix(s, &["就好", "即可", "就行"]).unwrap_or(s);
     if matches!(
         s,
@@ -163,6 +219,8 @@ fn draft_name(text: &str) -> Option<&'static str> {
             "存为草稿",
             "存成草稿",
             "存到草稿",
+            "存个草稿",
+            "存一份草稿",
             "存草稿",
         ],
     )?;

@@ -9,11 +9,11 @@ final class CompletionGoalTests: XCTestCase {
         let goal = Skills.completionGoal("在留言板里以北岸为题存一份草稿")
         XCTAssertEqual(goal.window, "留言板")
         XCTAssertEqual(goal.kind, .draft)
-        let saved = goal.check(.init(values: ["北岸"], savedTitle: "北岸"))
+        let saved = goal.check(.init(values: ["北岸"], savedTitle: "北岸", noSubmission: true))
         XCTAssertTrue(saved.complete)
         XCTAssertFalse(goal.check(.init(values: ["北岸"], savedTitle: "南岸")).complete)
         let revised = Skills.completionGoal("以南岸为题存一份草稿")
-        XCTAssertFalse(revised.check(.init(values: ["北岸"], savedTitle: "北岸")).complete)
+        XCTAssertFalse(revised.check(.init(values: ["北岸"], savedTitle: "北岸", noSubmission: true)).complete)
         let field = Skills.completionGoal("工号填入「00042」，先不要提交。")
         XCTAssertTrue(field.check(.init(values: ["00042"])).complete)
         XCTAssertFalse(field.check(.init(values: ["42"])).complete)
@@ -39,6 +39,10 @@ final class CompletionGoalTests: XCTestCase {
         XCTAssertNil(report.goalVerified)
     }
 
+    func testATitleAndASaveMessageDoNotRuleOutAnAutomaticSubmit() {
+        XCTAssertFalse(draft.check(.init(values: ["北岸"], savedTitle: "北岸")).complete)
+    }
+
     func testDraftNeedsBothTheRequestedTitleAndItsSaveReceipt() {
         XCTAssertFalse(draft.check(.init()).complete)
         let titleOnly = draft.check(.init(values: ["北岸"]))
@@ -46,10 +50,10 @@ final class CompletionGoalTests: XCTestCase {
         XCTAssertEqual(titleOnly.matched, 1)
         XCTAssertEqual(titleOnly.missing, 1)
         XCTAssertFalse(draft.check(.init(values: ["北岸"], savedTitle: "南岸")).complete)
-        XCTAssertFalse(draft.check(.init(values: ["南岸"], savedTitle: "北岸")).complete)
-        XCTAssertFalse(draft.check(.init(values: ["北岸 "], savedTitle: "北岸")).complete)
+        XCTAssertFalse(draft.check(.init(values: ["南岸"], savedTitle: "北岸", noSubmission: true)).complete)
+        XCTAssertFalse(draft.check(.init(values: ["北岸 "], savedTitle: "北岸", noSubmission: true)).complete)
         // A fresh read can prove a goal that was already satisfied before the request.
-        XCTAssertTrue(draft.check(.init(values: ["北岸"], savedTitle: "北岸")).complete)
+        XCTAssertTrue(draft.check(.init(values: ["北岸"], savedTitle: "北岸", noSubmission: true)).complete)
     }
 
     func testOnlyTheCurrentInstructionCanUseTheReadback() {
@@ -73,12 +77,12 @@ final class CompletionGoalTests: XCTestCase {
             let partial = request.assess(.init(values: ["北岸"]), loose: 0, progressed: actionSucceeded)
             XCTAssertEqual(partial.outcome, .partial)
             XCTAssertEqual(partial.unverified, 1)
-            let verified = request.assess(.init(values: ["北岸"], savedTitle: "北岸"),
+            let verified = request.assess(.init(values: ["北岸"], savedTitle: "北岸", noSubmission: true),
                                           loose: 0, progressed: actionSucceeded)
             XCTAssertEqual(verified.outcome, .done)
             XCTAssertEqual(verified.unverified, 0)
             XCTAssertNotEqual(verified.text, partial.text)
-            let pending = request.assess(.init(values: ["北岸"], savedTitle: "北岸"),
+            let pending = request.assess(.init(values: ["北岸"], savedTitle: "北岸", noSubmission: true),
                                          loose: 1, progressed: actionSucceeded)
             XCTAssertNotEqual(pending.outcome, .done)
         }

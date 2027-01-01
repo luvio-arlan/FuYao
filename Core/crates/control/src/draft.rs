@@ -78,7 +78,8 @@ fn modifiers(mut tail: &str) -> &str {
     tail = tail.trim_start();
     for _ in 0..4 {
         let Some(after) = [
-            "你", "再", "直接", "自动", "帮我", "帮忙", "代我", "替我", "给我", "为我",
+            "你", "再", "去", "擅自", "尝试", "继续", "直接", "自动", "帮我", "帮忙", "代我",
+            "替我", "给我", "为我",
         ]
         .iter()
         .find_map(|s| tail.strip_prefix(s)) else {
