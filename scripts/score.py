@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """FuYao Bench v0 计分脚本（仅标准库，Python 3.9+）。
 
-输入：遥测 JSONL（schema 见 fixtures/bench_v0/telemetry.schema.md）。
+输入：遥测 JSONL（v1 字段见 Docs/ENGINEERING.md）。
 输出：按类（simple / complex / long_chain）分桶的中位数与 P95、七项延迟探针、三条硬保证断言。
 
 用法：

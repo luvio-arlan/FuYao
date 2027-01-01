@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Optional local English/Mandarin Kokoro 1.1 service. See Docs/LOCAL.md.
+"""Optional local English/Mandarin Kokoro 1.1 service. See Docs/ENGINEERING.md.
 
 The app doesn't start this process. It only sends short replies after the
 user selects Local speech. No request text, filenames or audio are logged.

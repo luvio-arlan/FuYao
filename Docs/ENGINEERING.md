@@ -1,0 +1,111 @@
+# 扶摇工程手册
+
+产品与目标架构见[主报告](FUYAO.md)，当前验证命令见[研发进度](STATUS.md)。本页记录仓库当前的运行方式与接口。命令从仓库根目录执行。Swift 源码集中在 [FuYaoKit](../apps/macos/Sources/FuYaoKit/)，测试在 [FuYaoKitTests](../apps/macos/Tests/FuYaoKitTests/)。
+
+## 构建和安装
+
+使用 macOS 26、提供 Swift 6.2 与 macOS 26 SDK 的 Xcode、Rust 1.88 或更新版本、Python 3 和 zsh。完整检查还用到 rustfmt、Clippy 和 `protoc`。首次准备 Cargo 缓存需要网络。
+
+```sh
+(cd Core && cargo fetch --locked)
+./scripts/build_rust.sh release
+(cd apps/macos && swift test)
+FUYAO_LOCAL=0 ./scripts/package_app.sh --dev
+open -n --env FUYAO_SUPPORT_DIR="$(mktemp -d)" "build/dev/扶摇开发版.app"
+```
+
+- [build_rust.sh](../scripts/build_rust.sh) 同步 C 头文件与 `Core/target/static/libfuyaffi.a`。单独改 Rust 后先重新执行，再运行 SwiftPM。打包脚本会自动执行这一步。
+- [package_app.sh](../scripts/package_app.sh) 默认生成 `build/FuYao.app`。加 `--dev` 会启用脚本控制并使用 `app.fuyao.mac.dev`，设置 `FUYAO_DEV_FAST=1` 可改用 Swift Debug。开发脚本会执行真实动作，只运行自己检查过的脚本。
+- 无签名身份时脚本采用临时签名。需要本机稳定身份时，运行一次 [make_cert.sh](../scripts/make_cert.sh)，它会把自签名证书和私钥导入登录钥匙串。已有身份可用 `FUYAO_SIGN_ID` 指定证书指纹。有签名身份的非开发包才包含 `FuYaoKeys.xpc`。
+- `./scripts/package_app.sh --install` 会安装或更新 `/Applications/扶摇.app`。只想试跑时直接打开构建产物即可。系统按应用身份管理辅助功能、录屏、麦克风和听写权限。
+- `FUYAO_SUPPORT_DIR` 可指定应用支持目录，默认是 `~/Library/Application Support/FuYao`。开发版测试尽量指定临时目录。该变量会切换偏好设置域，不能隔离桌面、系统权限或真实操作。
+
+## 按改动范围选择检查
+
+| 要确认的行为 | 命令和限制 |
+| --- | --- |
+| 工作区回归 | `./scripts/verify.sh` 覆盖 Rust 检查、Swift 单测、素材和计分自检，并重新生成品牌文件核对一致性。用 `FUYAO_KEEP_LOGS=1` 留下日志 |
+| 无可用桌面 | `FUYAO_HEADLESS=1 ./scripts/verify.sh` 跳过要求交互窗口的用例。用 `SKIP_SWIFT=1` 可跳过整个 Swift 组。报告时列出跳过项 |
+| 安装和替换 | `./scripts/test_install.sh` 只操作临时目录中的模拟应用 |
+| 面板布局 | 打好开发包后执行 `python3 scripts/panel_check.py`，需要图形会话 |
+| 跨进程操作 | `./scripts/click_check.sh` 会占用前台，需本机签名证书、合适的辅助功能权限及空闲桌面。加 `--forms` 测 WebKit 表单，`--hidden` 测自绘窗口且会请求录屏。退出码 77 表示跳过 |
+| 听写与改口 | `./scripts/speech_check.sh` 和 `./scripts/speech_check.sh --office zh` 用系统合成语音回放，需对应中英文语音与识别资源。真人、噪声和回声要另测 |
+| 观察帧耗时 | `(cd apps/macos && FUYAO_MEASURE_SCENE=1 swift test -c release --filter ObservationBridgeTests)` 只测观察桥接相关路径 |
+
+## 可选本机推理
+
+`FUYAO_LOCAL=auto` 是打包默认值，只在已有可执行文件时包含它。`0` 跳过组件，`1` 要求组件存在并在缺失时自动构建。打包不会下载或嵌入权重。
+
+1. 准备 Git、CMake 3.24+ 和 C++17，运行 `./scripts/build_local.sh`。[脚本](../scripts/build_local.sh) 检出并校验固定的 llama.cpp 提交。已有相同版本的干净源码可设 `LLAMA_SOURCE`。用 `FUYAO_LOCAL_BUILD` 改对象目录，`FUYAO_JOBS` 改并行数。
+2. `FUYAO_METAL=auto` 按工具链决定是否预编译。`1` 需要 Metal 编译器，`0` 将内核嵌入组件，仍启用 Metal。运行 `FUYAO_LOCAL=1 ./scripts/package_app.sh` 后打开新包。
+3. 在模型设置中下载或导入 `Qwen3.5-4B-Q4_K_M.gguf`，预留 4 GB。应用按 [LocalWeights.swift](../apps/macos/Sources/FuYaoKit/LocalWeights.swift) 中固定的字节数和 SHA-256 校验文件，副本在支持目录的 `Models/` 下。模型只收文本和函数定义，画面需由宿主转成文字与控件。
+
+下面的合成测试要求已构建 Release Rust 库和本机组件。将 `FUYAO_NATIVE_WEIGHTS` 设为上述已核验文件的绝对路径，Python 探针直接读取所给文件。
+
+```sh
+export FUYAO_NATIVE_RUNNER="$PWD/build/local/FuYaoLocal"
+export FUYAO_NATIVE_WEIGHTS="${FUYAO_SUPPORT_DIR:-$HOME/Library/Application Support/FuYao}/Models/Qwen3.5-4B-Q4_K_M.gguf"
+python3 scripts/model_probe.py --runner "$FUYAO_NATIVE_RUNNER" --weights "$FUYAO_NATIVE_WEIGHTS" --suite transfer --routed --strict
+python3 scripts/agent_episodes.py --runner "$FUYAO_NATIVE_RUNNER" --weights "$FUYAO_NATIVE_WEIGHTS" --strict
+(cd apps/macos && swift test --filter LocalModelTests)
+```
+
+前两个探针使用合成材料和界面。若要让 Swift 测试改用本机兼容服务，先取消上述两个环境变量，再设 `FUYAO_LOCAL_TEST_PORT` 和 `FUYAO_LOCAL_MODEL`，服务需支持 `/v1/chat/completions` 流式返回。另设 `FUYAO_TEST_MODEL_DOWNLOAD=1` 时，`OnDevicePackTests` 会联网检查公开模型卡。
+
+可选朗读服务需另备 `sherpa-onnx` 和 Kokoro 1.1 中英文模型目录。运行 `python3 scripts/local_voice.py "$KOKORO_DIR"`，默认仅监听 `127.0.0.1:8880`。保持进程运行，在另一终端执行 `(cd apps/macos && FUYAO_TEST_VOICE=http://127.0.0.1:8880/v1 swift test --filter LocalNarrationTests)`。资产清单见 [load_model](../scripts/local_voice.py)。
+
+## 协议与调试入口
+
+| 问题 | 优先查看 |
+| --- | --- |
+| 一句话走哪条路 | `TaskEngine.submit` → `Skills.resolve` → [fastpath](../Core/crates/fastpath/src/) → `run`、`startDirect` 或 `drive` |
+| 看到了什么 | `Scan`、`WindowCapture`、`WindowWords`、`Gaze` → `ObservationFrame` → [scene.rs](../Core/crates/agent/src/scene.rs) |
+| 模型收到和返回了什么 | `Brain`、`ModelTransport` 与 [session.rs](../Core/crates/agent/src/session.rs)。常用顺序为 configure → observe → begin → disclose → 必要时 consent → request → feed → finish → bind → results |
+| 谁允许了动作，凭什么报完成 | `TaskEngine.propose`、[engine.rs](../Core/crates/core/src/engine.rs)、[gate.rs](../Core/crates/core/src/gate.rs)、`BoundAction`、`Actuator.evidence`、[verify.rs](../Core/crates/core/src/verify.rs) |
+| 工作簿与报告 | `SheetBridge`、`SheetTask`、`Office`、[sheet](../Core/crates/sheet/src/) 和 [evidence](../Core/crates/evidence/src/) |
+
+### 核心事件与内存所有权
+
+[C 头文件](../Core/crates/ffi/include/fuyacore.h) 定义 ABI 10005。用 `fuya_core_version` 检查版本。`fuya_core_submit_event` 接收 UTF-8 JSON 并在成功时返回 0。可先提交以下启动事件，再提交同一任务的[用户输入样例](../fixtures/protocol/event_user_input.json)。
+
+```json
+{"v":1,"body":{"type":"startTask","taskId":"6f1c2a54-3f0e-4d2b-9a51-1f5f3f0e8b21","ts":1700000000000}}
+```
+
+每次提交后用 `fuya_core_poll_commands` 拉取命令数组。先传空缓冲区获取含尾部 NUL 的字节数，容量足够时才会出队。负值表示错误。
+
+核心按 `taskId` 和 `instrRev` 识别当前指令，用 `basis.obsSeq` 引用观察。`proposal` 可能被拒绝、要求重新绑定、等待确认或获准派发。确认关联 `actionId` 和 `confirmHash`。平台用 `actionId` 与 `corrId` 回执，接受后还要提交结果证据。取消后仍要核对已投递动作。Rust 核心恢复快照时，已派发未核验项进入 `uncertain`，避免重放。当前 macOS 宿主只持久化未决项数量，不具备逐项恢复能力。
+
+- 核心与智能体各自创建、独占、销毁句柄。智能体和技能调用返回的字符串由 `fuya_string_free` 释放。工作簿与报告返回的 `FuyaSheetResult` 连同错误结果都用 `fuya_sheet_free` 整体释放一次。
+- 变更契约时同步检查 [Rust 类型](../Core/crates/protocol/src/types.rs)、[Swift 解码](../apps/macos/Sources/FuYaoKit/RustCore.swift) 和 [样例](../fixtures/protocol/)。有意更新样例时才执行 `(cd Core && cargo run -p fuyaprotocol --example gen_fixtures)` 并审阅差异。
+
+### FYO1 窗口观察帧
+
+[Swift 编码](../apps/macos/Sources/FuYaoKit/ObservationFrame.swift) 与 [Rust 解析](../Core/crates/ffi/src/observation.rs) 通过 `fuya_agent_observe` 交换借用字节。所有多字节整数用小端序，字符串是 `u32` 字节数加 UTF-8 数据，无 NUL 尾符。
+
+1. 帧头依次为 ASCII `FYO1`、节点数 `u32`、部分观察标记 `u8`（0 或 1）、应用名、窗口名、窗口键三个字符串。
+2. 每个节点依次写父索引 `u32`、标志 `u8`、角色字符串。无父节点写 0，否则写已出现父节点的零基序号加一。
+3. 标志从低到高依次是 enabled、press、edit、focused、secret、shown、place。最高位必须为零。仅在 shown 且非 secret 时追加 label、value、ident 三个字符串。
+4. 有 place 时追加 x、y、宽、高四个 `u16`，以窗口左上角为原点，每项为 0 到 1000 的相对值。整帧最多 32 MiB、65,536 个节点、每个字符串最多 1 MiB。解析器拒绝尾随字节。
+
+本机推理另用 [私有管道](../apps/local/main.cpp)。每帧是一个类型字节、**大端序** `u32` 长度和最多 2 MiB 的内容。冷启动握手 `H` 携带 `FY01`（数字 0），随后 `Q` 请求，`S` 状态、`D` 流片段、`E` 结束或 `F` 失败。取消会回收子进程。见 [LocalRunner.swift](../apps/macos/Sources/FuYaoKit/LocalRunner.swift)。
+
+## 诊断日志和 v1 计分边界
+
+启用诊断后，[LedgerStorage](../apps/macos/Sources/FuYaoKit/LedgerStorage.swift) 过滤字段再写入 `activity.jsonl`，到上限轮换为 `activity.previous.jsonl`。写入可能丢失，日志缺项要标为未知。下面只检查[合成样例](../fixtures/bench_v0/telemetry.example.jsonl)。
+
+```sh
+python3 scripts/score.py --input fixtures/bench_v0/telemetry.example.jsonl --json
+```
+
+每行含 `v=1`、`task_id`、`scenario`、`class`、`name`、`ts_ms`、`seq` 与 `data`。类别为 `simple`、`complex` 或 `long_chain`。时间戳来自单调时钟，以毫秒为单位。以 `action_id` 关联派发、平台接受、核验及失败事件。`task_report` 的三列是 `verified`、`needs_review`、`failed_or_unexecuted`。外发检查按 `scope_hash`、`provider`、`bytes_class` 配对一次性授权与发送。
+
+[score.py](../scripts/score.py) 输出 `fuyabench.score.v0`。读取历史报告时注意以下限制。
+
+- 派发到接受、接受到核验两项各取任务内最小值再汇总，慢动作可能被隐藏。语音定稿到首个意图也漏掉了停顿和识别等待。
+- 同一任务可能有多轮输入。只看首次取消和首次报告，可能误判改口后的合法动作。空报告也可能算完成。独立核对目标应用或产物，才能判断任务是否成功。
+- 当前回读路径连续记录 `perception_event` 和 `context_ingested`，两行之差无法估算读屏、OCR 或模型处理时间。合成样例里的事件和字段也不保证在应用日志中出现。
+
+## 分发前核对
+
+保留 [LICENSE](../LICENSE)、[NOTICE](../NOTICE)、厂商图标声明和打包生成的 `Rust-LICENSES.txt`。带本机推理组件的包另附 `LocalRunner-LICENSES.txt`。项目代码采用 Apache-2.0，品牌名称、五瓣标志、第三方商标、权重及服务接入各有独立边界。再分发前逐项核对。打包脚本只做本机构建与签名，未执行公证。另需评估 [Keys.swift](../apps/macos/Sources/FuYaoKit/Keys.swift) 对非公开符号 `CGEventSetWindowLocation` 的依赖及失效时的滚轮行为。

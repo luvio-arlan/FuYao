@@ -27,7 +27,7 @@ final class LocalModelTests: XCTestCase {
             return e
         }
         guard let port = env["FUYAO_LOCAL_TEST_PORT"].flatMap(UInt16.init), port > 0 else {
-            throw XCTSkip("Set FUYAO_LOCAL_TEST_PORT to run optional model checks. See Docs/LOCAL.md.")
+            throw XCTSkip("Set FUYAO_LOCAL_TEST_PORT to run optional model checks. See Docs/ENGINEERING.md.")
         }
         let engine = TaskEngine(support: nil)
         engine.voice.muted = true

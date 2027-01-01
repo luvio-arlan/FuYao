@@ -9,7 +9,7 @@ import XCTest
 final class LocalNarrationTests: XCTestCase {
     func testLoopbackNarrationThroughMacTranscriber() async throws {
         guard let url = ProcessInfo.processInfo.environment["FUYAO_TEST_VOICE"] else {
-            throw XCTSkip("Set FUYAO_TEST_VOICE to a local speech URL. See Docs/LOCAL.md.")
+            throw XCTSkip("Set FUYAO_TEST_VOICE to a local speech URL. See Docs/ENGINEERING.md.")
         }
         var output = SpeechOutput()
         output.source = .local

@@ -58,7 +58,7 @@ def cmd_check() -> int:
 
 
 def cmd_selftest() -> int:
-    # 计分自检：用 docs/bench_v0/telemetry.example.jsonl 的黄金日志，
+    # 计分自检：用 fixtures/bench_v0/telemetry.example.jsonl 的黄金日志，
     # 断言七项探针都能算出值，且示例满足三条硬保证。
     root = ROOT.parent
     sample = root / "fixtures" / "bench_v0" / "telemetry.example.jsonl"

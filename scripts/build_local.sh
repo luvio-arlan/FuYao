@@ -10,7 +10,7 @@ SOURCE="${LLAMA_SOURCE:-$OUT/llama.cpp-$TAG}"
 OBJECTS="${FUYAO_LOCAL_BUILD:-$OUT/objects}"
 mkdir -p "$OUT"
 if ! command -v cmake >/dev/null; then
-  echo "This optional build needs CMake 3.24 or newer. See Docs/LOCAL.md." >&2
+  echo "This optional build needs CMake 3.24 or newer. See Docs/ENGINEERING.md." >&2
   exit 1
 fi
 if [[ ! -d "$SOURCE" && -z "${LLAMA_SOURCE:-}" ]]; then

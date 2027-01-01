@@ -1,4 +1,4 @@
-# 零依赖 FFI 叠加层：以 C ABI 暴露共享核心（见 `Docs/PROTOCOL.md`）。
+# 零依赖 FFI 叠加层：以 C ABI 暴露共享核心（见 `Docs/ENGINEERING.md`）。
 # 手写头文件 `include/fuyacore.h` 与导出符号保持同步；ABI 版本见 `fuya_core_version`。
 [package]
 name = "fuyaffi"

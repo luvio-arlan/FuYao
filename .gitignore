@@ -6,7 +6,12 @@ apps/macos/.build/
 apps/macos/.swiftpm/
 # 打包产物
 build/
+# Filled copies produced by the spreadsheet exercise
+/fixtures/spreadsheets/Template（已填写）*.xlsx
 
 # Developer probes
 __pycache__/
 *.py[cod]
+
+# Reading copy of the canonical report in Docs/
+/output/pdf/FuYao.pdf

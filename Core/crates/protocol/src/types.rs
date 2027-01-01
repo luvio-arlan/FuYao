@@ -1,4 +1,4 @@
-//! 核心数据类型与命令。规则见 `Docs/PROTOCOL.md`。
+//! 核心数据类型与命令。规则见 `Docs/ENGINEERING.md`。
 
 use serde::{Deserialize, Serialize};
 
