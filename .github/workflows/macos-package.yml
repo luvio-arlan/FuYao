@@ -1,0 +1,46 @@
+name: Build macOS package
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      FUYAO_HEADLESS: "1"
+      FUYAO_LOCAL: "0"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check build tools
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -m
+          xcodebuild -version
+          swift --version
+          rustc --version
+          if ! command -v protoc >/dev/null; then brew install protobuf; fi
+          protoc --version
+          cargo fetch --locked --manifest-path Core/Cargo.toml
+      - name: Test native targets
+        run: |
+          set -euo pipefail
+          ./scripts/build_rust.sh release
+          (cd apps/macos && swift test)
+      - name: Build and inspect installer
+        run: ./scripts/build_distribution.sh
+      - name: Store the inspected image
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: FuYao-macOS-${{ github.sha }}
+          path: |
+            build/distribution/*.dmg
+            build/distribution/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
