@@ -1,0 +1,33 @@
+# 基准：C ABI 调用开销、协议编码（protobuf 对比 JSON）等验证性实验的宿主。
+# 实验代码与核心隔离；不进发布包体。
+[package]
+name = "fuyabench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[dependencies]
+fuyaprotocol = { path = "../protocol" }
+fuyacore = { path = "../core" }
+fuyaffi = { path = "../ffi" }
+fuyaagent = { path = "../agent" }
+serde.workspace = true
+serde_json.workspace = true
+prost.workspace = true
+
+[build-dependencies]
+prost-build = "0.14"
+
+[features]
+# 基准实验启用会 panic 的断言辅助。
+default = []

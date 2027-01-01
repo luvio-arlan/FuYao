@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "FuYao";
+"CFBundleName" = "FuYao";
+"NSMicrophoneUsageDescription" = "FuYao listens while the microphone is on. Speech recognition runs on this Mac. Recordings aren’t saved or sent.";
+"NSAppleEventsUsageDescription" = "FuYao uses Finder to read the files you select.";

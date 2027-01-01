@@ -1,0 +1,47 @@
+{"v": 1, "task_id": "golden-scene1-001", "scenario": "scene1_open_apps", "class": "simple", "name": "hotkey", "ts_ms": 0, "seq": 1, "data": {}}
+{"v": 1, "task_id": "golden-scene1-001", "scenario": "scene1_open_apps", "class": "simple", "name": "panel_visible", "ts_ms": 62, "seq": 2, "data": {}}
+{"v": 1, "task_id": "golden-scene1-001", "scenario": "scene1_open_apps", "class": "simple", "name": "mic_on", "ts_ms": 64, "seq": 3, "data": {}}
+{"v": 1, "task_id": "golden-scene1-001", "scenario": "scene1_open_apps", "class": "simple", "name": "transcript_partial", "ts_ms": 410, "seq": 4, "data": {"stable": true, "text": "打开日历和备忘录"}}
+{"v": 1, "task_id": "golden-scene1-001", "scenario": "scene1_open_apps", "class": "simple", "name": "transcript_final", "ts_ms": 980, "seq": 5, "data": {"text": "打开日历和备忘录"}}
+{"v": 1, "task_id": "golden-scene1-001", "scenario": "scene1_open_apps", "class": "simple", "name": "intent_emitted", "ts_ms": 1004, "seq": 6, "data": {"action_id": "a1", "provider": "fastpath"}}
+{"v": 1, "task_id": "golden-scene1-001", "scenario": "scene1_open_apps", "class": "simple", "name": "gate_decided", "ts_ms": 1006, "seq": 7, "data": {"action_id": "a1", "outcome": "allow", "cancelled": false}}
+{"v": 1, "task_id": "golden-scene1-001", "scenario": "scene1_open_apps", "class": "simple", "name": "action_dispatched", "ts_ms": 1008, "seq": 8, "data": {"action_id": "a1"}}
+{"v": 1, "task_id": "golden-scene1-001", "scenario": "scene1_open_apps", "class": "simple", "name": "platform_accepted", "ts_ms": 1011, "seq": 9, "data": {"action_id": "a1"}}
+{"v": 1, "task_id": "golden-scene1-001", "scenario": "scene1_open_apps", "class": "simple", "name": "perception_event", "ts_ms": 1090, "seq": 10, "data": {"source": "ax_notify"}}
+{"v": 1, "task_id": "golden-scene1-001", "scenario": "scene1_open_apps", "class": "simple", "name": "context_ingested", "ts_ms": 1150, "seq": 11, "data": {"obs_seq": 2}}
+{"v": 1, "task_id": "golden-scene1-001", "scenario": "scene1_open_apps", "class": "simple", "name": "observation_verified", "ts_ms": 1220, "seq": 12, "data": {"action_id": "a1", "evidence": "app_frontmost(com.apple.Calendar)"}}
+{"v": 1, "task_id": "golden-scene1-001", "scenario": "scene1_open_apps", "class": "simple", "name": "task_report", "ts_ms": 1240, "seq": 13, "data": {"verified": ["a1"], "needs_review": [], "failed_or_unexecuted": []}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "hotkey", "ts_ms": 0, "seq": 1, "data": {}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "panel_visible", "ts_ms": 71, "seq": 2, "data": {}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "mic_on", "ts_ms": 73, "seq": 3, "data": {}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "transcript_partial", "ts_ms": 520, "seq": 4, "data": {"stable": true}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "transcript_final", "ts_ms": 2100, "seq": 5, "data": {"text": "把这三份会议记录里的待办合到一份新文稿"}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "consent", "ts_ms": 3600, "seq": 6, "data": {"scope_hash": "abc", "provider": "local"}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "intent_emitted", "ts_ms": 3610, "seq": 7, "data": {"action_id": "a1", "provider": "local-model"}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "gate_decided", "ts_ms": 3612, "seq": 8, "data": {"action_id": "a1", "outcome": "allow", "cancelled": false}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "action_dispatched", "ts_ms": 3615, "seq": 9, "data": {"action_id": "a1"}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "platform_accepted", "ts_ms": 3620, "seq": 10, "data": {"action_id": "a1"}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "perception_event", "ts_ms": 3700, "seq": 11, "data": {"source": "ax_notify"}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "context_ingested", "ts_ms": 3760, "seq": 12, "data": {"obs_seq": 2}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "observation_verified", "ts_ms": 3810, "seq": 13, "data": {"action_id": "a1", "evidence": "element_exists(role=AXWindow,label=会议待办汇总)"}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "intent_emitted", "ts_ms": 3820, "seq": 14, "data": {"action_id": "a2", "provider": "local-model"}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "gate_decided", "ts_ms": 3822, "seq": 15, "data": {"action_id": "a2", "outcome": "allow", "cancelled": false}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "action_dispatched", "ts_ms": 3825, "seq": 16, "data": {"action_id": "a2"}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "platform_accepted", "ts_ms": 3831, "seq": 17, "data": {"action_id": "a2"}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "action_needs_review", "ts_ms": 5920, "seq": 18, "data": {"action_id": "a2", "reason": "verification_timeout"}}
+{"v": 1, "task_id": "golden-scene2-001", "scenario": "scene2_meeting_todos", "class": "complex", "name": "task_report", "ts_ms": 5930, "seq": 19, "data": {"verified": ["a1"], "needs_review": ["a2"], "failed_or_unexecuted": []}}
+{"v": 1, "task_id": "golden-scene3-001", "scenario": "scene3_quote_compare", "class": "long_chain", "name": "hotkey", "ts_ms": 0, "seq": 1, "data": {}}
+{"v": 1, "task_id": "golden-scene3-001", "scenario": "scene3_quote_compare", "class": "long_chain", "name": "panel_visible", "ts_ms": 58, "seq": 2, "data": {}}
+{"v": 1, "task_id": "golden-scene3-001", "scenario": "scene3_quote_compare", "class": "long_chain", "name": "mic_on", "ts_ms": 60, "seq": 3, "data": {}}
+{"v": 1, "task_id": "golden-scene3-001", "scenario": "scene3_quote_compare", "class": "long_chain", "name": "transcript_partial", "ts_ms": 300, "seq": 4, "data": {"stable": true}}
+{"v": 1, "task_id": "golden-scene3-001", "scenario": "scene3_quote_compare", "class": "long_chain", "name": "transcript_final", "ts_ms": 1400, "seq": 5, "data": {"text": "把这三份供应商报价放到一张表里，按单价排"}}
+{"v": 1, "task_id": "golden-scene3-001", "scenario": "scene3_quote_compare", "class": "long_chain", "name": "intent_emitted", "ts_ms": 1420, "seq": 6, "data": {"action_id": "a1", "provider": "fastpath"}}
+{"v": 1, "task_id": "golden-scene3-001", "scenario": "scene3_quote_compare", "class": "long_chain", "name": "gate_decided", "ts_ms": 1422, "seq": 7, "data": {"action_id": "a1", "outcome": "allow", "cancelled": false}}
+{"v": 1, "task_id": "golden-scene3-001", "scenario": "scene3_quote_compare", "class": "long_chain", "name": "action_dispatched", "ts_ms": 1425, "seq": 8, "data": {"action_id": "a1"}}
+{"v": 1, "task_id": "golden-scene3-001", "scenario": "scene3_quote_compare", "class": "long_chain", "name": "platform_accepted", "ts_ms": 1430, "seq": 9, "data": {"action_id": "a1"}}
+{"v": 1, "task_id": "golden-scene3-001", "scenario": "scene3_quote_compare", "class": "long_chain", "name": "perception_event", "ts_ms": 1500, "seq": 10, "data": {"source": "ax_notify"}}
+{"v": 1, "task_id": "golden-scene3-001", "scenario": "scene3_quote_compare", "class": "long_chain", "name": "context_ingested", "ts_ms": 1560, "seq": 11, "data": {"obs_seq": 2}}
+{"v": 1, "task_id": "golden-scene3-001", "scenario": "scene3_quote_compare", "class": "long_chain", "name": "observation_verified", "ts_ms": 1610, "seq": 12, "data": {"action_id": "a1", "evidence": "table_sorted"}}
+{"v": 1, "task_id": "golden-scene3-001", "scenario": "scene3_quote_compare", "class": "long_chain", "name": "cancel_requested", "ts_ms": 8000, "seq": 13, "data": {}}
+{"v": 1, "task_id": "golden-scene3-001", "scenario": "scene3_quote_compare", "class": "long_chain", "name": "gate_decided", "ts_ms": 8007, "seq": 14, "data": {"action_id": "a2", "outcome": "deny", "cancelled": true}}
+{"v": 1, "task_id": "golden-scene3-001", "scenario": "scene3_quote_compare", "class": "long_chain", "name": "task_report", "ts_ms": 8010, "seq": 15, "data": {"verified": ["a1"], "needs_review": [], "failed_or_unexecuted": ["a2"]}}

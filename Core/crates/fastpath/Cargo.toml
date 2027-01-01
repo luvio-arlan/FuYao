@@ -1,0 +1,23 @@
+[package]
+name = "fuyafastpath"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[dependencies]
+fuyacontrol = { path = "../control" }
+serde.workspace = true
+fuyaevidence = { path = "../evidence" }
+
+[dev-dependencies]
+serde_json.workspace = true

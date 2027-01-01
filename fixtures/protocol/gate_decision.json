@@ -1,0 +1,13 @@
+{
+  "actionId": "a-9",
+  "outcome": "confirm",
+  "reasonCode": "confirmation_required",
+  "reasons": [
+    "该动作会外发或删除内容，需你确认对象、范围与后果"
+  ],
+  "resolutions": [
+    "confirm"
+  ],
+  "riskClass": "irreversible",
+  "confirmHash": "9f3a1c2b7d4e5f60"
+}

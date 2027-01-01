@@ -1,0 +1,22 @@
+[package]
+name = "fuyasheet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+quick-xml = "0.42"
+zip = { version = "8.6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+csv = "1.4"

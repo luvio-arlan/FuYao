@@ -1,0 +1,22 @@
+{
+  "id": "a-7",
+  "taskId": "6f1c2a54-3f0e-4d2b-9a51-1f5f3f0e8b21",
+  "instrRev": 2,
+  "verb": "type",
+  "target": {
+    "kind": "element",
+    "ref": "e1",
+    "label": "备注",
+    "role": "AXTextField",
+    "appId": "com.apple.Notes"
+  },
+  "params": {
+    "text": "单价 128 元，税率 13%，运费未写"
+  },
+  "expectedEffect": "element_value(\"e1\") == \"单价 128 元，税率 13%，运费未写\"",
+  "riskHint": "reversible",
+  "basis": {
+    "obsSeq": 42,
+    "instrRev": 2
+  }
+}

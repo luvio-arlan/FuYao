@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "body": {
+    "type": "userInput",
+    "taskId": "6f1c2a54-3f0e-4d2b-9a51-1f5f3f0e8b21",
+    "input": {
+      "text": "打开日历和备忘录",
+      "source": "voice",
+      "ts": 1700000000100
+    }
+  }
+}

@@ -1,0 +1,8 @@
+Supplier: Pine Press
+Currency: USD
+
+Item  Quantity  Unit price (excl. tax)  Tax
+Notebook  100  3.30  5%
+Paint set  20  8.55  5%
+
+Shipping: Included

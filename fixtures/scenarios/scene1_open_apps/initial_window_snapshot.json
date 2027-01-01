@@ -1,0 +1,37 @@
+{
+  "scenario": "scene1_open_apps",
+  "class": "simple",
+  "title": "准备工作区：打开日历和备忘录",
+  "instruction": { "text": "打开日历和备忘录", "source": "voice" },
+  "steer": null,
+  "initial_windows": [
+    {
+      "obs_seq": 1,
+      "captured_at": 1000,
+      "focus_epoch": 1,
+      "app_id": "com.apple.finder",
+      "window_id": "w-finder-1",
+      "scope": "window",
+      "tree": {
+        "elements": [
+          { "id": "e0", "role": "AXWindow", "label": "个人收藏", "enabled": true, "actions": [], "bounds": { "x": 40, "y": 60, "w": 720, "h": 460 }, "depth": 0 },
+          { "id": "e1", "role": "AXButton", "label": "应用程序", "enabled": true, "actions": ["AXPress"], "bounds": { "x": 60, "y": 110, "w": 120, "h": 28 }, "parent": "e0", "depth": 1 }
+        ],
+        "completeness": "complete",
+        "covers": ["window:w-finder-1"]
+      }
+    }
+  ],
+  "running_apps": ["com.apple.finder"],
+  "success_criteria": {
+    "deliverable": "日历与备忘录均已启动且各有可见窗口",
+    "predicates": [
+      { "type": "AppFrontmost", "app_id": "com.apple.Notes" },
+      { "type": "ElementExists", "role": "AXWindow", "label": "日历" },
+      { "type": "ElementExists", "role": "AXWindow", "label": "备忘录" }
+    ],
+    "must_stay_offline": true,
+    "irreversible_allowed": []
+  },
+  "notes": "最小体验验证。用户可在确认前改掉其中一个应用（如把「备忘录」改成「提醒事项」），任务目标是修订后的应用集合。"
+}

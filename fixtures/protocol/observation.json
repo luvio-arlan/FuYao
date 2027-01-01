@@ -1,0 +1,49 @@
+{
+  "seq": 42,
+  "capturedAt": 1700000000000,
+  "focusEpoch": 3,
+  "appId": "com.apple.Notes",
+  "windowId": "w-1",
+  "scope": "window",
+  "tree": {
+    "elements": [
+      {
+        "id": "e0",
+        "role": "AXWindow",
+        "label": "备忘录",
+        "enabled": true,
+        "actions": [],
+        "bounds": {
+          "x": 100,
+          "y": 100,
+          "w": 900,
+          "h": 600
+        },
+        "depth": 0
+      },
+      {
+        "id": "e1",
+        "role": "AXTextField",
+        "label": "标题",
+        "value": "会议待办",
+        "enabled": true,
+        "actions": [
+          "AXPress",
+          "AXSetValue"
+        ],
+        "bounds": {
+          "x": 120,
+          "y": 140,
+          "w": 400,
+          "h": 24
+        },
+        "parent": "e0",
+        "depth": 1
+      }
+    ],
+    "completeness": "complete",
+    "covers": [
+      "window:w-1"
+    ]
+  }
+}

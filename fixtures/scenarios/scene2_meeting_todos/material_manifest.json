@@ -1,0 +1,18 @@
+{
+  "scenario": "scene2_meeting_todos",
+  "algorithm": "sha256",
+  "files": {
+    "material/meeting_notes_0304.md": {
+      "sha256": "ced994600c1a12a0c11591604e0048a50a14ec6c6fe43f47473f947ee5a7f1a1",
+      "bytes": 1362
+    },
+    "material/meeting_notes_0305.md": {
+      "sha256": "d7150dcb7a5a3d430a275d07e78ecf83aef3ed3c2f343c667950a41b079086e2",
+      "bytes": 871
+    },
+    "material/meeting_notes_0306.md": {
+      "sha256": "22302c55841041e2183468d0ef58c120879aa42be7a1f184e83307b035652898",
+      "bytes": 879
+    }
+  }
+}

@@ -1,0 +1,8 @@
+Supplier: Maple Print
+Currency: USD
+
+Item  Quantity  Unit price (excl. tax)  Tax
+Notebook  100  3.20  5%
+Paint set  20  8.50  5%
+
+Shipping: USD 28

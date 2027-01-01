@@ -1,0 +1,33 @@
+# 零依赖 FFI 叠加层：以 C ABI 暴露共享核心（见 `Docs/PROTOCOL.md`）。
+# 手写头文件 `include/fuyacore.h` 与导出符号保持同步；ABI 版本见 `fuya_core_version`。
+[package]
+name = "fuyaffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "fuyaffi"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+# FFI 边界按定义需要裸指针；每块 unsafe 附 SAFETY 说明，其余 crate 仍禁 unsafe。
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[dependencies]
+fuyacontrol = { path = "../control" }
+fuyaprotocol = { path = "../protocol" }
+fuyacore = { path = "../core" }
+fuyaevidence = { path = "../evidence" }
+fuyafastpath = { path = "../fastpath" }
+fuyasheet = { path = "../sheet" }
+fuyaagent = { path = "../agent" }
+serde.workspace = true
+serde_json.workspace = true

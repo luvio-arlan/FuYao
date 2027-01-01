@@ -1,0 +1,18 @@
+{
+  "type": "dispatch",
+  "actionId": "a-7",
+  "verb": "type",
+  "boundTarget": {
+    "kind": "element",
+    "ref": "e1",
+    "label": "备注",
+    "role": "AXTextField",
+    "appId": "com.apple.Notes"
+  },
+  "params": {
+    "text": "单价 128 元，税率 13%，运费未写"
+  },
+  "corrId": 1,
+  "mode": "background",
+  "expectedEffect": "element_value(\"e1\") == \"单价 128 元，税率 13%，运费未写\""
+}

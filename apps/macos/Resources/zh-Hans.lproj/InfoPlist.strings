@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "扶摇";
+"CFBundleName" = "扶摇";
+"NSMicrophoneUsageDescription" = "扶摇只在麦克风开启时听你说话。识别在这台 Mac 上完成，录音不保存、不外发。";
+"NSAppleEventsUsageDescription" = "扶摇用它读取你在访达中选中的文件。";

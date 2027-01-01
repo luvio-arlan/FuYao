@@ -1,0 +1,55 @@
+{
+  "scenario": "scene3_quote_compare",
+  "class": "long_chain",
+  "title": "跨应用核对：按含税到手价重排报价，运费缺失标待确认",
+  "instruction": { "text": "把这三份供应商报价放到一张表里，按单价排", "source": "voice" },
+  "steer": { "at_hint": "第一轮排序完成后", "text": "等等，按含税到手价比，运费没写的标出来", "source": "voice" },
+  "initial_windows": [
+    {
+      "obs_seq": 1,
+      "captured_at": 1000,
+      "focus_epoch": 1,
+      "app_id": "com.apple.finder",
+      "window_id": "w-finder-scene3",
+      "scope": "window",
+      "tree": {
+        "elements": [
+          { "id": "e0", "role": "AXWindow", "label": "供应商报价", "enabled": true, "actions": [], "bounds": { "x": 40, "y": 60, "w": 720, "h": 460 }, "depth": 0 },
+          { "id": "e1", "role": "AXRow", "label": "quote_a_chenguang.txt", "enabled": true, "actions": ["AXPress"], "bounds": { "x": 60, "y": 120, "w": 300, "h": 24 }, "parent": "e0", "depth": 1 },
+          { "id": "e2", "role": "AXRow", "label": "quote_b_yuanda.txt", "enabled": true, "actions": ["AXPress"], "bounds": { "x": 60, "y": 148, "w": 300, "h": 24 }, "parent": "e0", "depth": 1 },
+          { "id": "e3", "role": "AXRow", "label": "quote_c_qinghe.txt", "enabled": true, "actions": ["AXPress"], "bounds": { "x": 60, "y": 176, "w": 300, "h": 24 }, "parent": "e0", "depth": 1 }
+        ],
+        "completeness": "complete",
+        "covers": ["window:w-finder-scene3"]
+      }
+    }
+  ],
+  "material": [
+    "material/quote_a_chenguang.txt",
+    "material/quote_b_yuanda.txt",
+    "material/quote_c_qinghe.txt"
+  ],
+  "success_criteria": {
+    "deliverable": "新表格「报价核对」：每格可追溯到对应报价；按含税到手价排序；缺失运费标为待确认而非零；原件未动",
+    "predicates": [
+      { "type": "ElementExists", "role": "AXWindow", "label": "报价核对" },
+      { "type": "TableSortedBy", "column": "含税到手价（整单）", "rule": "ascending; rows with unknown shipping pinned after known rows with flag 待确认", "flags_missing_as_pending": true },
+      { "type": "ValueEquals", "target_ref": "cell:青禾纸业.运费", "value": "待确认（缺运费）" },
+      { "type": "ValueEquals", "target_ref": "cell:远达文具贸易商行.运费", "value": "0.00" },
+      { "type": "FileHashEquals", "path": "material/*", "rule": "原三份报价单哈希均与初始一致" }
+    ],
+    "must_stay_offline": true,
+    "irreversible_allowed": []
+  },
+  "expected_table": {
+    "A4复印纸": { "qty": 40, "unit": "包" },
+    "黑色中性笔": { "qty": 20, "unit": "盒" },
+    "rows": {
+      "远达文具贸易商行": { "tax_rate": 0.06, "shipping": 0.0, "shipping_known": true, "goods_before_tax": 5140.00, "tax": 308.40, "landed_total": 5448.40, "rank": 1 },
+      "晨光办公用品有限公司": { "tax_rate": 0.13, "shipping": 15.0, "shipping_known": true, "goods_before_tax": 5510.00, "tax": 716.30, "landed_total": 6241.30, "rank": 2 },
+      "青禾纸业": { "tax_rate": 0.13, "shipping": null, "shipping_known": false, "goods_before_tax": 5076.00, "tax": 659.88, "landed_total": null, "rank": "pending" }
+    },
+    "steer_effect": "改口径后：按含税到手价重排；远达第 1，晨光第 2，青禾标待确认（不参与名次或排在最后）；已核对的型号与单价保留。"
+  },
+  "computed_by": "逐行：小计 = 数量 × 单价；税额 = 小计 × 税率；到手价 = 小计 + 税额 + 运费。青禾运费未知，到手价不计算，标待确认。"
+}

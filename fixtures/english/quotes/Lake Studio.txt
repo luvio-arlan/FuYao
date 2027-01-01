@@ -1,0 +1,8 @@
+Supplier: Lake Studio
+Currency: USD
+
+Item  Quantity  Unit price (excl. tax)  Tax
+Notebook  100  3.18  5%
+Paint set  20  8.40  5%
+
+Shipping: To be confirmed

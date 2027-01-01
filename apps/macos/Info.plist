@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>app.fuyao.mac</string>
+	<key>CFBundleName</key><string>FuYao</string>
+	<key>CFBundleDisplayName</key><string>扶摇</string>
+	<key>CFBundleExecutable</key><string>FuYao</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>0.6.0</string>
+	<key>CFBundleVersion</key><string>5</string>
+	<key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+	<key>LSMinimumSystemVersion</key><string>26.0</string>
+	<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+	<key>LSUIElement</key><true/>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSMicrophoneUsageDescription</key><string>扶摇只在麦克风按钮亮起时听你说话。识别在这台 Mac 上完成，录音不保存、不外发。</string>
+	<key>NSAppleEventsUsageDescription</key><string>扶摇用它读取你在访达里选中的文件，只看你选中的那几份。</string>
+</dict>
+</plist>

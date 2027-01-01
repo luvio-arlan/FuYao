@@ -1,0 +1,66 @@
+// 编码对照用 schema（不进产品协议；Protobuf 与 JSON 候选编码的衡量样本）。
+syntax = "proto3";
+package fuya.m0;
+
+message Rect { sint32 x = 1; sint32 y = 2; sint32 w = 3; sint32 h = 4; }
+
+message Element {
+  string id = 1;
+  string role = 2;
+  string label = 3;
+  optional string value = 4;
+  bool enabled = 5;
+  repeated string actions = 6;
+  Rect bounds = 7;
+  optional string parent = 8;
+  uint32 depth = 9;
+}
+
+message SemanticTree {
+  repeated Element elements = 1;
+  uint32 completeness = 2;
+  repeated string covers = 3;
+}
+
+message Observation {
+  uint64 seq = 1;
+  uint64 captured_at = 2;
+  uint64 focus_epoch = 3;
+  string app_id = 4;
+  string window_id = 5;
+  uint32 scope = 6;
+  optional SemanticTree tree = 7;
+  optional string frame_digest = 8;
+}
+
+message Target {
+  uint32 kind = 1;
+  optional string ref = 2;
+  optional string label = 3;
+  optional string role = 4;
+  optional string app_id = 5;
+  optional Rect point = 6;
+}
+
+message MapEntry { string key = 1; string value = 2; }
+
+message ActionIntent {
+  string id = 1;
+  string task_id = 2;
+  uint64 instr_rev = 3;
+  string verb = 4;
+  optional Target target = 5;
+  repeated MapEntry params = 6;
+  string expected_effect = 7;
+  optional uint32 risk_hint = 8;
+  uint64 basis_obs_seq = 9;
+  uint64 basis_instr_rev = 10;
+}
+
+message Dispatch {
+  string action_id = 1;
+  Target bound_target = 2;
+  repeated MapEntry params = 3;
+  uint64 corr_id = 4;
+  uint32 mode = 5;
+}

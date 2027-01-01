@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "body": {
+    "type": "platformReceipt",
+    "taskId": "6f1c2a54-3f0e-4d2b-9a51-1f5f3f0e8b21",
+    "receipt": {
+      "corrId": 1,
+      "actionId": "a-7",
+      "status": "accepted",
+      "ts": 1700000000120
+    }
+  }
+}

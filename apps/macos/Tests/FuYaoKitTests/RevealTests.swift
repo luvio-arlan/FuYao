@@ -1,0 +1,84 @@
+import XCTest
+
+@testable import FuYaoKit
+
+/// 自绘应用：控件树里没有的输入框和按钮，按位置问到以后补进同一份观察。
+final class RevealTests: XCTestCase {
+    private let window = CGRect(x: 100, y: 100, width: 1000, height: 700)
+
+    private func shot() -> Scan.Shot {
+        var s = Scan.Shot()
+        s.elements = [Scan.Raw(role: "AXWindow", label: "播放器")]
+        s.refs = [AXUIElementCreateApplication(1)]
+        s.frames = [window]
+        return s
+    }
+
+    private func hit(_ n: pid_t, _ role: String, _ label: String, _ frame: CGRect, secret: Bool = false) -> Scan.Hit {
+        let edit = Scan.editable.contains(role)
+        let fields = [role, "", "", "", "", "", "", "", "", "", "", label] as [AnyObject]
+        return Scan.Hit(element: AXUIElementCreateApplication(n), node: Scan.Raw(role: role, label: label, press: !edit, edit: edit, secret: secret),
+                        frame: frame, stamp: ControlStamp(observed: fields, editable: edit)!)
+    }
+
+    private func word(_ text: String, _ x: CGFloat, _ y: CGFloat) -> WindowWords.Word {
+        .init(text: text, rect: CGRect(x: x, y: y, width: 80, height: 20), id: 7)
+    }
+
+    func testAHiddenSearchFieldBecomesARealControl() {
+        var s = shot()
+        let field = CGRect(x: 300, y: 120, width: 200, height: 30)
+        let rest = Scan.adopt([hit(2, "AXTextField", "搜索音乐", field)], into: &s, words: [word("搜索音乐", 320, 125), word("喜欢", 320, 300)])
+        XCTAssertEqual(s.elements.last?.label, "搜索音乐")
+        XCTAssertEqual(s.elements.last?.edit, true)
+        XCTAssertEqual(s.elements.last?.parent, 0)
+        XCTAssertEqual(s.frames.last, field)
+        XCTAssertNotNil(s.stamps[1], "没有身份的控件不能绑定")
+        XCTAssertEqual(rest.map(\.text), ["喜欢"], "已经是控件的，不再当成画面文字")
+        XCTAssertEqual([s.elements.count, s.refs.count, s.frames.count], [2, 2, 2])
+    }
+
+    func testANamelessButtonTakesTheWordOnIt() {
+        var s = shot()
+        _ = Scan.adopt([hit(2, "AXButton", "", CGRect(x: 300, y: 200, width: 120, height: 34))], into: &s, words: [word("播放", 320, 207)])
+        XCTAssertEqual(s.elements.last?.label, "播放")
+    }
+
+    func testPanelsPasswordsDuplicatesAndOutsidersStayOut() {
+        var s = shot()
+        let small = CGRect(x: 300, y: 200, width: 120, height: 34), words = [word("一", 310, 205), word("播放", 310, 400)]
+        let rest = Scan.adopt([
+            hit(1, "AXButton", "已经有了", small),
+            hit(2, "AXGroup", "整块底板", window.insetBy(dx: 20, dy: 20)),
+            hit(3, "AXTextField", "密码", small, secret: true),
+            hit(4, "AXButton", "窗口外面", CGRect(x: 3000, y: 200, width: 50, height: 20)),
+        ], into: &s, words: words)
+        XCTAssertEqual(s.elements.count, 1)
+        XCTAssertEqual(rest, words)
+    }
+
+    func testOnlyARealChangeOfWordsCounts() {
+        let old = [word("还没有播放", 120, 300), word("播放全部", 120, 200), word("01:44", 500, 600), word("西楼儿女", 300, 600)]
+        let jitter = [word("还没有播於", 121, 300), word("播放全部", 120, 200), word("01:45", 500, 600), word("西楼儿女", 300, 600)]
+        XCTAssertFalse(WindowWords.changed(from: old, to: jitter), "认字差一笔、时间自己在走，都不是做成的证据")
+        let played = [word("正在播放晴天", 120, 300), word("播放全部", 120, 200), word("00:01", 500, 600), word("晴天", 300, 600)]
+        XCTAssertTrue(WindowWords.changed(from: old, to: played))
+    }
+
+    /// 英文界面也要看得懂中文应用。
+    func testChineseIsReadWhateverTheInterfaceLanguage() throws {
+        let c = try XCTUnwrap(CGContext(data: nil, width: 600, height: 160, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        c.setFillColor(CGColor(gray: 1, alpha: 1))
+        c.fill(CGRect(x: 0, y: 0, width: 600, height: 160))
+        for (text, y) in [("搜索音乐", 100.0), ("Play all", 30.0)] {
+            c.textPosition = CGPoint(x: 30, y: y)
+            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 36)])), c)
+        }
+        let frame = WindowCapture.Frame(image: try XCTUnwrap(c.makeImage()), bounds: CGRect(x: 0, y: 0, width: 300, height: 80), id: 1)
+        AppLanguage.apply(.english)
+        defer { AppLanguage.apply(.system) }
+        let seen = try WindowWords.words(frame, excluding: []).map(\.text)
+        XCTAssertEqual(seen, ["搜索音乐", "Play all"])
+    }
+}

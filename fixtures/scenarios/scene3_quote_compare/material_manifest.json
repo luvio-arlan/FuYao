@@ -1,0 +1,18 @@
+{
+  "scenario": "scene3_quote_compare",
+  "algorithm": "sha256",
+  "files": {
+    "material/quote_a_chenguang.txt": {
+      "sha256": "528ddc30bb270786b4cdeef32631fcf7a6ecf82ff2b73ddaa4d74334c325f22b",
+      "bytes": 491
+    },
+    "material/quote_b_yuanda.txt": {
+      "sha256": "4545f48ed5964fd24f04df9ce8ccf8431e89be73a48857f0b90418f8d1b503b6",
+      "bytes": 510
+    },
+    "material/quote_c_qinghe.txt": {
+      "sha256": "72a9573fcb0876780d219a6133b954e7a61da0cda76cd8b3b0a9f7220ae5d6f3",
+      "bytes": 487
+    }
+  }
+}

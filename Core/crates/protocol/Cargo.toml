@@ -1,0 +1,21 @@
+[package]
+name = "fuyaprotocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# 测试辅助：允许在集成测试里使用会 panic 的黄金样例断言。
+test-support = []
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+fuyaprotocol = { path = ".", features = ["test-support"] }

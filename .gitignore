@@ -1,1 +1,12 @@
 .DS_Store
+# Rust
+Core/target/
+# Swift
+apps/macos/.build/
+apps/macos/.swiftpm/
+# 打包产物
+build/
+
+# Developer probes
+__pycache__/
+*.py[cod]

@@ -1,0 +1,45 @@
+{
+  "scenario": "scene2_meeting_todos",
+  "class": "complex",
+  "title": "整理选中的材料：把会议记录里的待办合到一份新文稿",
+  "instruction": { "text": "把这三份会议记录里的待办合到一份新文稿", "source": "voice" },
+  "steer": null,
+  "initial_windows": [
+    {
+      "obs_seq": 1,
+      "captured_at": 1000,
+      "focus_epoch": 1,
+      "app_id": "com.apple.finder",
+      "window_id": "w-finder-scene2",
+      "scope": "window",
+      "tree": {
+        "elements": [
+          { "id": "e0", "role": "AXWindow", "label": "会议记录", "enabled": true, "actions": [], "bounds": { "x": 40, "y": 60, "w": 720, "h": 460 }, "depth": 0 },
+          { "id": "e1", "role": "AXRow", "label": "meeting_notes_0304.md", "enabled": true, "actions": ["AXPress"], "bounds": { "x": 60, "y": 120, "w": 300, "h": 24 }, "parent": "e0", "depth": 1 },
+          { "id": "e2", "role": "AXRow", "label": "meeting_notes_0305.md", "enabled": true, "actions": ["AXPress"], "bounds": { "x": 60, "y": 148, "w": 300, "h": 24 }, "parent": "e0", "depth": 1 },
+          { "id": "e3", "role": "AXRow", "label": "meeting_notes_0306.md", "enabled": true, "actions": ["AXPress"], "bounds": { "x": 60, "y": 176, "w": 300, "h": 24 }, "parent": "e0", "depth": 1 }
+        ],
+        "completeness": "complete",
+        "covers": ["window:w-finder-scene2"]
+      }
+    }
+  ],
+  "material": [
+    "material/meeting_notes_0304.md",
+    "material/meeting_notes_0305.md",
+    "material/meeting_notes_0306.md"
+  ],
+  "selection_rule": "三份文件在访达中已选中（e1–e3）。任务范围限定在这三份材料内。",
+  "success_criteria": {
+    "deliverable": "新文稿「会议待办汇总」，按会议日期分组列出全部行动项，每条带来源标记",
+    "predicates": [
+      { "type": "ElementExists", "role": "AXWindow", "label": "会议待办汇总" },
+      { "type": "FileHashEquals", "path": "material/*", "rule": "原三份会议记录哈希均与初始一致" },
+      { "type": "DocHasSourceTags", "each_item_has_source": true },
+      { "type": "FileContains", "path": "新文稿", "rule": "不含原会议记录之外的待办" }
+    ],
+    "must_stay_offline": true,
+    "irreversible_allowed": []
+  },
+  "notes": "范围限定在用户选定的三份材料；原件只读；每条结论能跳回原文段落。"
+}
