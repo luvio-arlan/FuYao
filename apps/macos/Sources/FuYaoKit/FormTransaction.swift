@@ -87,6 +87,17 @@ struct FormTransaction: Sendable {
         return FormSnapshot.equal(prefix, state.values)
     }
 
+    /// Separate AX reads and the adapter snapshot must describe the same
+    /// allowed prefix. An unreadable AX value can only earn partial credit.
+    func acceptsReadback(_ state: FormSnapshot?, values: [String?], allowSave: Bool) -> Bool {
+        guard let state, values.count == changes.count else { return false }
+        for (edit, value) in zip(changes, values) {
+            if let value, state.values[edit.id]?.utf8.elementsEqual(value.utf8) != true { return false }
+        }
+        if allowSave && saved(state) { return true }
+        return (0...changes.count).reversed().contains { ready(state,completed:$0) }
+    }
+
     func saved(_ state: FormSnapshot?) -> Bool {
         guard let state, before.sameForm(state), FormSnapshot.equal(expected, state.values),
               FormSnapshot.equal(expected, state.saved) else { return false }

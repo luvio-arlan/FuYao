@@ -197,6 +197,7 @@ extension TaskEngine {
     /// read, click or network request. A new instruction has a different turn.
     private func requireResolvedEffects(forNewAction: Bool = false) throws {
         try Task.checkCancellation()
+        guard deliveryGate.monitor() != nil else { throw CancellationError() }
         // Light navigation can be inspected and reported. An unverified
         // press cannot authorize a second action, even in a new response.
         let pending = current.filter { $0.status == .review && (!$0.light || (forNewAction && $0.verb == "click")) }
@@ -353,7 +354,7 @@ extension TaskEngine {
             }
             phase = .working
             var items: [[String: Any]] = [], images: [String] = []
-            var progressed = false, refresh = false, over = false
+            var progressed = false, refresh = false, over = false, verifiedBatch = false
             let rejection = interaction == .auto && !mute
                 ? ShortPlan.issue(turn.calls,single:record.retry != nil) : nil
             var replan = rejection
@@ -393,7 +394,10 @@ extension TaskEngine {
                     say(r.text, error: !r.ok)
                     if let reason = r.replan { replan = reason }
                     else if !r.ok { record.failures.append(r.text) }
-                    else if r.any, steps.dropFirst(entered).contains(where: { $0.status == .verified && $0.turn == self.turn }) { record.retry = nil }
+                    else if r.any, steps.dropFirst(entered).contains(where: { $0.status == .verified && $0.turn == self.turn }) {
+                        record.retry = nil
+                        verifiedBatch = true
+                    }
                     if r.any { record.completed += 1 }
                     if interaction == .guide, r.ok, let hint = record.point {
                         // A pin is the answer. A second pin would compete with
@@ -492,6 +496,8 @@ extension TaskEngine {
                 }
                 record.retry = replan
             }
+            if verifiedBatch, turn.calls.count == 1, !over, sees, files.files.isEmpty,
+               try await finishIfVerified(p,record) { return }
             let shows = refresh && sees && !over
             if shows {
                 try await look(settle: true)
@@ -536,14 +542,51 @@ extension TaskEngine {
         ]
     }
 
+    /// A complete response has been received and the requested edits have
+    /// their own receipts. Re-read the original form before deciding whether
+    /// to skip both the next model request and the post-edit screen upload.
+    private func finishIfVerified(_ p: ModelProfile, _ record: Record) async throws -> Bool {
+        let batch = current
+        guard interaction == .auto, !textOnly, materials.isEmpty, !acting,
+              record.clean, record.failures.isEmpty, record.retry == nil, record.completed > 0,
+              ModelFormLimit.active?.restricted == true, let binding = record.binding,
+              planFinish.considers(record.goal,actions:batch.map(\.verb)),
+              batch.allSatisfy({ $0.status == .verified && $0.verifiedSample != nil }),
+              let last = batch.last, let proof = last.verifiedSample else { return false }
+        try Task.checkCancellation()
+        guard record.scope.accepts(task:taskId,revision:rev,stops:stops),
+              let token = deliveryGate.monitor() else { throw CancellationError() }
+        let readback = await binding.read(record.goal,after:proof)
+        try Task.checkCancellation()
+        guard record.scope.accepts(task:taskId,revision:rev,stops:stops),
+              deliveryGate.monitor() == token, !acting, current == batch, !textOnly else { throw CancellationError() }
+        let verdict = record.goal.assess(readback,loose:0,progressed:true)
+        guard verdict.outcome == .done else { return false }
+        ledger.log("local_finish", ["evidence":record.goal.kind.rawValue])
+        publish(verdict,p,record)
+        return true
+    }
+
+    private func publish(_ verdict: CompletionGoal.Assessment, _ p: ModelProfile, _ record: Record) {
+        goalVerified = verdict.outcome == .done
+        ledger.log("goal_checked", ["evidence": record.goal.kind.rawValue, "checked": verdict.check.matched,
+                                    "total": verdict.check.matched + verdict.check.missing, "outcome": verdict.outcome.rawValue])
+        discardModelClaim()
+        answer = Answer(text: verdict.text, outcome: verdict.outcome, unverified: verdict.unverified, model: p.short)
+        ledger.trace("answer_ready", ["outcome": verdict.outcome.rawValue])
+        if record.spoken, micLive { voice.say(verdict.text) }
+    }
+
     private func close(_ input: [String: Any], _ p: ModelProfile, _ record: Record) async throws {
         try Task.checkCancellation()
-        guard record.scope.accepts(task: taskId, revision: rev, stops: stops) else { throw CancellationError() }
+        guard record.scope.accepts(task:taskId,revision:rev,stops:stops),
+              let token = deliveryGate.monitor() else { throw CancellationError() }
         let said = Answer.Outcome(rawValue: input["outcome"] as? String ?? "") ?? .done
         let blocked = current.filter { [.failed, .review, .stopped, .running, .waiting].contains($0.status) }
         let loose = max(blocked.count, record.failures.count, record.retry == nil ? 0 : 1)
         let some = record.completed > 0 || current.contains { [.verified, .review].contains($0.status) }
         if record.goal.kind != .answer {
+            let assessed = current, wasTextOnly = textOnly
             var readback = CompletionGoal.Readback()
             if record.goal.kind == .url, !textOnly {
                 let browser = current.last(where: { $0.verb == "launch_url" })?.appId
@@ -553,15 +596,11 @@ extension TaskEngine {
                 readback = await binding.read(record.goal)
             }
             try Task.checkCancellation()
-            guard record.scope.accepts(task: taskId, revision: rev, stops: stops) else { throw CancellationError() }
+            guard record.scope.accepts(task:taskId,revision:rev,stops:stops),
+                  deliveryGate.monitor() == token, current == assessed, !acting,
+                  textOnly == wasTextOnly else { throw CancellationError() }
             let verdict = record.goal.assess(readback, loose: loose, progressed: some)
-            goalVerified = verdict.outcome == .done
-            ledger.log("goal_checked", ["evidence": record.goal.kind.rawValue, "checked": verdict.check.matched,
-                                        "total": verdict.check.matched + verdict.check.missing, "outcome": verdict.outcome.rawValue])
-            discardModelClaim()
-            answer = Answer(text: verdict.text, outcome: verdict.outcome, unverified: verdict.unverified, model: p.short)
-            ledger.trace("answer_ready", ["outcome": verdict.outcome.rawValue])
-            if record.spoken, micLive { voice.say(verdict.text) }
+            publish(verdict,p,record)
             return
         }
         var text = input["summary"] as? String ?? ""
@@ -664,8 +703,10 @@ extension TaskEngine {
         // Capture before the first await. Neither transport setup nor a
         // retry may give a stale request ownership of the next revision.
         let owner = expected ?? CompletionScope(task: taskId, revision: rev, stops: stops)
+        guard let token = deliveryGate.monitor() else { throw CancellationError() }
         func current() -> Bool {
-            !Task.isCancelled && owner.accepts(task: taskId, revision: rev, stops: stops)
+            !Task.isCancelled && deliveryGate.monitor() == token
+                && owner.accepts(task: taskId, revision: rev, stops: stops)
         }
         func checkOwner() throws {
             guard current() else { throw CancellationError() }

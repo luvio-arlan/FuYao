@@ -9,6 +9,25 @@ final class DeliveryTests: XCTestCase {
               issuedAt:100, expiresAt:3100+hold, anchor:nil)
     }
 
+    func testPhysicalStopInvalidatesOutboundWorkBeforeMainActorHandling() async throws {
+        let gate = DeliveryGate()
+        // Voice previews can precede the first task.
+        let initial = try XCTUnwrap(gate.sharingGeneration())
+        gate.arm("task",revision:1)
+        let token = try XCTUnwrap(gate.monitor())
+        XCTAssertNotEqual(gate.sharingGeneration(),initial)
+        XCTAssertEqual(gate.sharingGeneration(),token)
+        let stop = try XCTUnwrap(gate.interrupt(token,at:Ledger.now))
+        XCTAssertTrue(gate.pending(stop))
+        XCTAssertNil(gate.sharingGeneration())
+        XCTAssertNil(gate.monitor())
+        XCTAssertEqual(gate.stop(input:nil),stop)
+        XCTAssertNotEqual(gate.sharingGeneration(),token)
+        gate.arm("task",revision:1)
+        XCTAssertNotEqual(gate.monitor(),token)
+        XCTAssertNotNil(gate.sharingGeneration())
+    }
+
     func testAllCutsOfLongPressAndDragReleaseExactlyOnce() async throws {
         var cuts = 0
         for way in [DeliveryWay.key,.click,.drag] {

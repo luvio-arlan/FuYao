@@ -238,6 +238,27 @@ class TaskReplay:
             a.setdefault("terminal_ms", t)
 
     def observe(self, r, name, t, d):
+        if name == "finish_policy":
+            if "finish_policy" in r or d.get("policy") not in ("model", "local") or r["requests"]:
+                self.issues.add("invalid finish policy")
+            r["finish_policy"] = d.get("policy")
+        if "local_finish" in r and (name in MODEL or name in ("intent_emitted", "action_dispatched", "platform_submit")):
+            self.issues.add("new work after local finish")
+        if name == "action_dispatched":
+            # Capture sequence order even when the model and the platform
+            # received the same timestamp. A late model_end cannot repair it.
+            last = next(reversed(r["requests"].values()), {})
+            r["_plan"] = last.get("request_id") if (
+                last.get("status") == "ok" and "model_first_step" in last
+            ) else None
+        if name == "local_finish":
+            if ("local_finish" in r or "goal_checked" in r or "stop" in r or not r["actions"]
+                    or d.get("evidence") not in ("draft", "fields") or r.get("finish_policy", "local") != "local"
+                    or not r.get("_plan") or r["_plan"] != next(reversed(r["requests"]), None)
+                    or any(a.get("outcome") != "verified" for a in r["actions"].values())):
+                self.issues.add("missing or invalid local finish evidence")
+            r["local_finish"] = t
+            r["local_evidence"] = d.get("evidence")
         if name in ("stop_input", "control_frozen"):
             at = d.get("input_ms" if name == "stop_input" else "frozen_ms", t)
             if not number(at) or at > t or at < r["input_ms"]:
@@ -285,6 +306,8 @@ class TaskReplay:
                                       (d.get("evidence") == "draft" and total < 2) or
                                       any(a.get("outcome") != "verified" for a in r["actions"].values())):
                 self.hard["false_goal_claims"] += 1
+            if "local_finish" in r and (outcome != "done" or r["local_evidence"] != d.get("evidence")):
+                self.issues.add("local finish disagrees with assessment")
             r["goal_checked"], r["goal_outcome"] = t, outcome
         if name in ("answer_ready", "answer_view"):
             if "goal_checked" not in r or name == "answer_view" and "answer_ready" not in r:
@@ -326,6 +349,9 @@ class TaskReplay:
         self.finish_posts(r)
         r["inflight_at_stop"] = [aid for aid in r.get("inflight_at_stop", [])
                                  if "control_aborted" not in r["actions"][aid]]
+        r.pop("_plan", None)
+        if "local_finish" in r and "goal_checked" not in r:
+            self.issues.add("local finish without assessment")
         r["actions"] = list(r["actions"].values())
         r["requests"] = list(r["requests"].values())
         if head["scenario"].startswith("loop_v2.") and "oracle" not in r:

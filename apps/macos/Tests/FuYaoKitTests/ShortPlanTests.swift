@@ -27,6 +27,42 @@ final class ShortPlanTests: XCTestCase {
         XCTAssertNil(ShortPlan.issue([["name":"write_file"]],single:false))
     }
 
+    func testLocalFinishIsOnlyACandidateForTheRequestedTerminalEdit() {
+        let values = [FieldValue(label:"标题",text:"北岸")]
+        let draft = CompletionGoal(kind:.draft,fields:values)
+        let form = CompletionGoal(kind:.fields,fields:values + [.init(label:"正文",text:"明天")])
+        let others = [CompletionGoal(kind:.url,url:"https://example.com"),
+                      CompletionGoal(kind:.unresolved),CompletionGoal(kind:.answer),CompletionGoal(kind:.fields)]
+        let verbs = ["type","click","point","wait","read","draw"]
+        var traces = [[String]]()
+        traces.append([])
+        for _ in 1...3 { traces += traces.flatMap { t in verbs.map { t + [$0] } } }
+        for actions in traces {
+            XCTAssertFalse(PlanFinish.model.considers(draft,actions:actions))
+            XCTAssertEqual(PlanFinish.local.considers(draft,actions:actions),
+                           actions == ["type","click"] || actions == ["click"])
+            XCTAssertEqual(PlanFinish.local.considers(form,actions:actions),
+                           actions == ["type"] || actions == ["type","type"])
+            for goal in others {
+                XCTAssertFalse(PlanFinish.local.considers(goal,actions:actions))
+            }
+        }
+    }
+
+    func testTheFinalReadMustFollowTheReceiptInTheSameFocusEpoch() {
+        let receipt = scene(2).sample!
+        XCTAssertTrue(scene(3).sample!.isFreshSuccessor(of:receipt,now:550))
+        XCTAssertFalse(scene(3).sample!.isFreshSuccessor(of:receipt,now:551))
+        XCTAssertFalse(scene(3).sample!.isFreshSuccessor(of:receipt,now:299))
+        XCTAssertFalse(receipt.isFreshSuccessor(of:receipt,now:222))
+        for i in 0...6 {
+            let next = SceneSample(frameId:i == 0 ? 1 : 3,capturedAt:i == 1 ? 199 : 300,
+                instance:i == 2 ? 95 : 42,focusEpoch:i == 3 ? 2 : 1,maskRev:i == 4 ? 2 : 1,
+                windowId:i == 5 ? "other" : "one")
+            XCTAssertEqual(next.isFreshSuccessor(of:receipt,now:333),i == 6)
+        }
+    }
+
     private func scene(_ i: UInt64) -> TargetWait.Reading {
         let s = SceneSample(frameId:i,capturedAt:100*i,instance:42,focusEpoch:1,maskRev:1,windowId:"one")
         let nodes = [

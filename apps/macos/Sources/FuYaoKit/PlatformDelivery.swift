@@ -61,6 +61,12 @@ final class DeliveryGate: Sendable {
         state.withLock { $0.task == nil ? nil : $0.generation }
     }
 
+    /// Voice prefetch can precede a task. A physical interruption, however,
+    /// takes effect before the main actor has advanced its stop counter.
+    func sharingGeneration() -> UInt64? {
+        state.withLock { $0.early == nil ? $0.generation : nil }
+    }
+
     /// A short callback on the input thread can interrupt a blocked main
     /// actor. Old observers and events from before the current turn lose.
     func interrupt(_ token: UInt64, at input: Double) -> Stop? {

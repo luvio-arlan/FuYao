@@ -10,6 +10,7 @@ extension TaskEngine {
     @MainActor final class Transmission {
         private let owner: String?
         private let revision: UInt64
+        private let generation: UInt64?
         private let turn, epoch: Int
         private let fields: [String: String]
         private var sent = false
@@ -17,6 +18,7 @@ extension TaskEngine {
         init(_ engine: TaskEngine, _ kind: Payload, provider: String, policy: Authority) {
             owner = engine.taskId
             revision = engine.rev
+            generation = engine.deliveryGate.sharingGeneration()
             turn = engine.turn
             epoch = engine.stops
             fields = ["scope_hash": UUID().uuidString, "provider": provider, "bytes_class": kind.rawValue,
@@ -27,6 +29,7 @@ extension TaskEngine {
         func dispatch(_ engine: TaskEngine, bytes: Int) throws {
             try Task.checkCancellation()
             guard !sent, engine.taskId == owner, engine.rev == revision, engine.stops == epoch, engine.turn == turn,
+                  let generation, generation == engine.deliveryGate.sharingGeneration(),
                   bytes > 0 else { throw CancellationError() }
             sent = true
             var event: [String: any Sendable] = fields

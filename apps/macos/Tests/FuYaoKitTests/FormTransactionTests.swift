@@ -56,6 +56,49 @@ final class FormTransactionTests: XCTestCase {
         }
     }
 
+    func testReadbackRequiresAMatchingRecordAndIndependentFieldValues() throws {
+        let t = try XCTUnwrap(FormTransaction(before:original,changes:edits))
+        var state = original
+        let values = ["00042","研发"]
+        XCTAssertTrue(t.acceptsReadback(state,values:["",""],allowSave:false))
+        state.values["number"] = "00042"
+        XCTAssertTrue(t.acceptsReadback(state,values:["00042",""],allowSave:false))
+        XCTAssertFalse(t.acceptsReadback(state,values:values,allowSave:false))
+        state.values["dept"] = "研发"
+        XCTAssertTrue(t.acceptsReadback(state,values:values,allowSave:false))
+        for invalid: [String?] in [["42","研发"],["00042","研发 "],["00042"],["00042","研发","A"]] {
+            XCTAssertFalse(t.acceptsReadback(state,values:invalid,allowSave:false))
+        }
+        for mutate: (inout FormSnapshot) -> Void in [
+            { $0.instance = "new" }, { $0.manual = false }, { $0.submitted += 1 },
+            { $0.values["title"] = "Manual" }, { $0.values["number"] = "42" },
+            { $0.values["dept"] = "设计" }, { $0.saves = 1; $0.saved = $0.values },
+            { $0.choices.removeAll() }, { $0.values.removeValue(forKey:"title") }
+        ] {
+            var other = state
+            mutate(&other)
+            XCTAssertFalse(t.acceptsReadback(other,values:values,allowSave:false))
+        }
+        state.saves = 1
+        state.saved = state.values
+        XCTAssertTrue(t.acceptsReadback(state,values:values,allowSave:true))
+        state.saves = 2
+        XCTAssertFalse(t.acceptsReadback(state,values:values,allowSave:true))
+        XCTAssertFalse(t.acceptsReadback(nil,values:values,allowSave:true))
+    }
+
+    func testReadbackCannotAcceptOutOfOrderChangesOrUnicodeNormalization() throws {
+        let t = try XCTUnwrap(FormTransaction(before:original,changes:edits))
+        var wrong = original
+        wrong.values["dept"] = "研发"
+        XCTAssertFalse(t.acceptsReadback(wrong,values:["","研发"],allowSave:false))
+        let u = try XCTUnwrap(FormTransaction(before:original,changes:[.init(id:"title",from:"A",to:"é")]))
+        wrong = original
+        wrong.values["title"] = "é"
+        XCTAssertFalse(u.acceptsReadback(wrong,values:["e\u{301}"],allowSave:false))
+        XCTAssertTrue(u.acceptsReadback(wrong,values:["é"],allowSave:false))
+    }
+
     func testExactlyOneFreshReceiptAndZeroSubmissionsProveSavingTheRequestedRecord() throws {
         let t = try XCTUnwrap(FormTransaction(before: original, changes: edits))
         var state = original

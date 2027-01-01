@@ -151,6 +151,34 @@ class TraceScoreTests(unittest.TestCase):
         t.events[7]["data"]["corr_id"] = 42
         self.assertEqual(run_cli(t.events)[0], 2)
 
+    def test_local_finish_can_only_follow_a_full_plan_and_its_verified_effect(self):
+        def trial(change=None):
+            t = Trace()
+            t.add(1, "finish_policy", policy="model" if change == "policy" else "local")
+            t.add(2, "model_queued", request_id=1)
+            t.add(3, "model_request", request_id=1)
+            if change != "step":
+                t.add(4, "model_first_step", request_id=1)
+            if change != "late":
+                t.add(5, "model_end", request_id=1, status="ok" if change != "broken" else "error")
+            if change != "empty":
+                t.action(1, 6, 2)
+            if change == "late":
+                t.add(19, "model_end", request_id=1, status="ok")
+            t.add(20, "local_finish", evidence="fields" if change == "kind" else "draft")
+            if change == "duplicate":
+                t.add(21, "local_finish", evidence="draft")
+            if change == "again":
+                t.add(21, "model_queued", request_id=2)
+                t.add(22, "model_request", request_id=2)
+                t.add(23, "model_end", request_id=2, status="ok")
+            t.finish(24, outcome="partial" if change == "partial" else "done",
+                     verified=[] if change == "empty" else ["a1"])
+            return score.score(t.events)
+        self.assertEqual(trial()["hard_guarantee_status"], "pass")
+        for mutation in ("step", "policy", "late", "broken", "empty", "kind", "duplicate", "again", "partial"):
+            self.assertNotEqual(trial(mutation)["hard_guarantee_status"], "pass", mutation)
+
     def test_empty_report_is_not_independent_evidence(self):
         t = Trace()
         t.add(3, "task_report", verified=[], needs_review=[], failed_or_unexecuted=[])

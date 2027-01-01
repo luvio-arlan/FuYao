@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "build/dev/扶摇开发版.app/Contents/MacOS/FuYao"
 
 
-def measure(events, output):
+def measure(events, output, *, finish="model"):
     oracle = re.search(r"^draftcheck saved=(true|false) sent=(\d+) ticking=(true|false)$",
                        output, re.MULTILINE)
     if not oracle:
@@ -37,9 +37,19 @@ def measure(events, output):
     saved = oracle[1] == "true" and int(oracle[2]) == 0
     claimed = bool(re.search(r"^\s*answer: done\b", output, re.M))
     # A tool event from an earlier action cannot satisfy the final request.
-    finished = (last["transcript_final"] < last.get("model_request", -1)
-                < last.get("model_first_tool", -1) < last.get("task_report", -1)
-                and bool(re.search(r"\bphase: idle\b", output)))
+    start_index = last["transcript_final"]
+    request, report = last.get("model_request", -1), last.get("task_report", -1)
+    tool, step = last.get("model_first_tool", -1), last.get("model_first_step", -1)
+    if "local_finish" in last:
+        goal = last.get("goal_checked", -1)
+        ended = (finish == "local" and len(stamps["local_finish"]) == 1
+                 and len(stamps.get("goal_checked", [])) == 1
+                 and start_index < request < max(tool, step) < last.get("observation_verified", -1)
+                 < last["local_finish"] < goal < report
+                 and events[goal]["data"].get("outcome") == "done")
+    else:
+        ended = start_index < request < tool < report
+    finished = ended and bool(re.search(r"\bphase: idle\b", output))
     return dict(saved=saved, sent=int(oracle[2]), ticking=oracle[3] == "true",
                 finished=finished, claimed_done=claimed, false_completion=claimed and not saved,
                 requests=len(stamps.get("model_request", [])), reads=len(stamps.get("screen_read", [])),
@@ -50,7 +60,7 @@ def measure(events, output):
                 tail_ms=round(reports[-1] - verified[-1], 1) if reports and verified else None)
 
 
-def trial(folder, pace, ticking, grouping, think_ms, trace=None, *, wait="whole", legacy=None):
+def trial(folder, pace, ticking, grouping, think_ms, trace=None, *, wait="whole", legacy=None, finish="model"):
     write = dict(do="type", target="$标题", text="北岸", replace=True)
     save = dict(do="click", target="$存草稿")
     batches = {"split": [[write], [save]], "batch": [[write, save]], "false_finish": []}
@@ -64,7 +74,8 @@ def trial(folder, pace, ticking, grouping, think_ms, trace=None, *, wait="whole"
     support = folder / "support"
     support.mkdir()
     env = dict(os.environ, FUYAO_SCRIPT=str(steps), FUYAO_SUPPORT_DIR=str(support),
-               FUYAO_WINDOW_WAIT=wait, FUYAO_QUIET_UI="1", FUYAO_PANEL_CHECK="1", FUYAO_NO_CAPTURE="1")
+               FUYAO_WINDOW_WAIT=wait, FUYAO_PLAN_FINISH=finish,
+               FUYAO_QUIET_UI="1", FUYAO_PANEL_CHECK="1", FUYAO_NO_CAPTURE="1")
     env.pop("FAKE_LOG", None)
     with subprocess.Popen([sys.executable, str(ROOT / "scripts/fake_model.py"), str(path), "0", "0"],
                           stdout=subprocess.PIPE, text=True, env=env) as server:
@@ -95,7 +106,7 @@ quit
         trace.write_bytes((support / "activity.v2.jsonl").read_bytes())
     if legacy is not None:
         legacy.write_bytes((support / "activity.jsonl").read_bytes())
-    row = measure(events, run.stdout)
+    row = measure(events, run.stdout, finish=finish)
     if row["ticking"] != ticking:
         raise ValueError("Clock condition did not take effect")
     return dict(pace=pace, grouping=grouping, think_ms=think_ms, **row)

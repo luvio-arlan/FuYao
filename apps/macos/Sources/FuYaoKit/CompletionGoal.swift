@@ -37,6 +37,9 @@ struct CompletionGoal: Decodable, Equatable, Sendable {
             return Check(matched: 1, missing: 0)
         case .fields, .draft:
             guard let fields, !fields.isEmpty else { return unknown }
+            guard actual.values.count <= fields.count, kind == .draft || actual.noSubmission else {
+                return Check(matched: 0, missing: fields.count + (kind == .draft ? 1 : 0))
+            }
             let matches = zip(fields, actual.values).filter { field, value in
                 value?.utf8.elementsEqual(field.text.utf8) == true
             }.count

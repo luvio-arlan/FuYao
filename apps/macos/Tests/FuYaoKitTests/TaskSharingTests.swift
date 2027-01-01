@@ -28,6 +28,23 @@ final class TaskSharingTests: XCTestCase {
         }
     }
 
+    func testPendingPhysicalTakeoverBlocksNewAndExistingTransmissions() throws {
+        let e = TaskEngine(support:nil)
+        run(e)
+        let before = TaskEngine.Transmission(e,.model,provider:"fixture",policy:.session)
+        let monitor = try XCTUnwrap(e.deliveryGate.monitor())
+        let stop = try XCTUnwrap(e.deliveryGate.interrupt(monitor,at:Ledger.now))
+        let during = TaskEngine.Transmission(e,.model,provider:"fixture",policy:.session)
+        XCTAssertThrowsError(try before.dispatch(e,bytes:10))
+        XCTAssertThrowsError(try during.dispatch(e,bytes:10))
+        XCTAssertEqual(e.deliveryGate.stop(input:nil),stop)
+        e.deliveryGate.arm(try XCTUnwrap(e.taskId),revision:e.rev)
+        XCTAssertThrowsError(try before.dispatch(e,bytes:10))
+        XCTAssertThrowsError(try during.dispatch(e,bytes:10))
+        XCTAssertEqual(e.egressBytes,0)
+        XCTAssertFalse(e.ledger.events.contains { $0.name == "egress" })
+    }
+
     func testOnlyTheCoreCanAuthorizeAnExternalModelBody() throws {
         let e = TaskEngine(support: nil)
         run(e)

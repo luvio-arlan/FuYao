@@ -289,6 +289,7 @@ public final class TaskEngine {
     var confirmItems: [String: [String]] = [:]
     var seenShot: Scan.Shot?
     @ObservationIgnored var recentTarget: VerifiedTarget?
+    @ObservationIgnored var planFinish = PlanFinish.configured
     /// 控件读不出来时，从同一个窗口的画面上认出来的字。
     @ObservationIgnored var seenWords: [WindowWords.Word] = []
     /// 每个应用最近一次拿画面和控件树对账的结果。
@@ -1422,6 +1423,7 @@ public final class TaskEngine {
                     ledger.beginRevision(id, submittedAt: submittedAt)
                     #if DEBUG || FUYAO_DEV
                     ledger.trace("wait_policy", ["policy": VerifiedTarget.policy])
+                    ledger.trace("finish_policy", ["policy": planFinish.rawValue])
                     #endif
                 }
                 handle(c)

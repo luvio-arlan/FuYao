@@ -29,6 +29,27 @@ class LoopProbeTests(unittest.TestCase):
         self.assertEqual(row["reads"], 2)
         self.assertEqual(row["requests"], 2)
 
+    def test_local_finish_needs_a_final_request_receipt_and_host_goal_in_order(self):
+        events = run_log()[:2] + [event("model_first_step", 60)] + run_log()[2:6] + [
+            event("local_finish", 442, evidence="draft"),
+            event("goal_checked", 443, evidence="draft", outcome="done", checked=2, total=2),
+            event("task_report", 450)]
+        output = "answer: done ok\nphase: idle\ndraftcheck saved=true sent=0 ticking=false"
+        row = measure(events, output, finish="local")
+        self.assertTrue(row["finished"])
+        self.assertEqual(row["requests"], 1)
+        self.assertFalse(measure(events, output)["finished"])
+        for name in ("model_request", "model_first_step", "observation_verified", "local_finish",
+                     "goal_checked", "task_report"):
+            filtered = [e for e in events if e["name"] != name]
+            self.assertFalse(measure(filtered, output, finish="local")["finished"], name)
+        for sequence in [events[:-1] + [events[-3], events[-1]],
+                         events[:2] + [event("model_first_tool", 26)] + events[2:-2] + [events[-1]],
+                         events[:-3] + [events[-2], events[-3], events[-1]],
+                         events[:-1] + [event("model_request", 447), events[-1]]]:
+            self.assertFalse(measure(sequence, output, finish="local")["finished"])
+        self.assertFalse(measure(events, output.replace("idle", "working"), finish="local")["finished"])
+
     def test_empty_report_and_model_success_do_not_prove_save(self):
         events = [event("transcript_final", 20), event("model_request", 25), event("task_report", 100)]
         row = measure(events, "answer: done ok\ndraftcheck saved=false sent=0 ticking=false")

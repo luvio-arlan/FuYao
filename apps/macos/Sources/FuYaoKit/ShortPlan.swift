@@ -45,6 +45,39 @@ enum ShortPlan {
     }
 }
 
+/// This filter only decides whether it is worth reading again. Only the
+/// independently bound goal can determine the outcome of that read.
+enum PlanFinish: String, Sendable {
+    case model, local
+
+    static var configured: Self {
+        #if DEBUG || FUYAO_DEV
+        if ProcessInfo.processInfo.environment["FUYAO_PLAN_FINISH"] == "model" { return .model }
+        #endif
+        return .local
+    }
+
+    func considers(_ goal: CompletionGoal, actions: [String]) -> Bool {
+        guard self == .local, !actions.isEmpty, let fields = goal.fields, !fields.isEmpty else { return false }
+        switch goal.kind {
+        case .draft:
+            return fields.count == 1 && (actions == ["type","click"] || actions == ["click"])
+        case .fields:
+            return actions.count <= fields.count && actions.allSatisfy { $0 == "type" }
+        default:
+            return false
+        }
+    }
+}
+
+extension SceneSample {
+    func isFreshSuccessor(of receipt: SceneSample, now: UInt64) -> Bool {
+        valid && receipt.valid && receipt.frameId < frameId && receipt.capturedAt <= capturedAt
+            && now >= capturedAt && now - capturedAt <= 250 && instance == receipt.instance
+            && windowId == receipt.windowId && focusEpoch == receipt.focusEpoch
+    }
+}
+
 /// Given a verified step and two snapshots, can the next target still be
 /// interpreted under the original instruction? This never certifies success.
 /// Object equality, access and the actual input gate remain host checks.
@@ -62,16 +95,12 @@ struct PlanTransition {
 
     func accepts(_ live: TargetWait.Reading, now: UInt64) -> Bool {
         guard let a = source.sample, let z = live.sample,
-              a.valid, receipt.valid, z.valid,
-              a.frameId < receipt.frameId, receipt.frameId < z.frameId,
-              a.capturedAt <= receipt.capturedAt, receipt.capturedAt <= z.capturedAt,
-              now >= z.capturedAt, now - z.capturedAt <= 250,
-              a.instance == receipt.instance, z.instance == receipt.instance,
-              a.windowId == receipt.windowId, z.windowId == receipt.windowId,
+              a.valid, z.isFreshSuccessor(of:receipt,now:now),
+              a.frameId < receipt.frameId, a.capturedAt <= receipt.capturedAt,
+              a.instance == receipt.instance, a.windowId == receipt.windowId,
               // The operation can account for at most one focus change. A
               // detour and return is a different interaction, even on one window.
               a.focusEpoch <= receipt.focusEpoch, receipt.focusEpoch - a.focusEpoch <= 1,
-              z.focusEpoch == receipt.focusEpoch,
               !source.partial, !live.partial, (2...1000).contains(source.nodes.count),
               source.nodes.count == live.nodes.count, source.frames == live.frames,
               source.frames.count == source.nodes.count, source.frames[0].isUsable,

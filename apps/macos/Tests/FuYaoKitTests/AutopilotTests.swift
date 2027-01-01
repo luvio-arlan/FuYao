@@ -406,12 +406,13 @@ final class AutopilotTests: XCTestCase {
     private let bye = FakeModel.call("finish", ["outcome": "done", "summary": "做完了。"])
 
     #if DEBUG || FUYAO_DEV
-    private func rehearse(_ turns: [FakeModel.Turn], _ say: String = "在留言板上约大家周五聚餐", configure: (Rehearsal) -> Void = { _ in }) async throws -> (TaskEngine, Rehearsal, FakeModel) {
+    private func rehearse(_ turns: [FakeModel.Turn], _ say: String = "在留言板上约大家周五聚餐", finish: PlanFinish? = nil, configure: (Rehearsal) -> Void = { _ in }) async throws -> (TaskEngine, Rehearsal, FakeModel) {
         try requireTestDesktop()
         NSApplication.shared.setActivationPolicy(.accessory)
         NSApplication.shared.finishLaunching()
         let m = await FakeModel(turns), e = engine(m), r = Rehearsal()
         r.take(e)
+        if let finish { e.planFinish = finish }
         configure(r)
         addTeardownBlock { @MainActor in r.close(); AX.rehearsing = false }
         // 窗口画完再开始，不拿半张界面考它。
@@ -482,11 +483,82 @@ final class AutopilotTests: XCTestCase {
         }
     }
 
+    func testAVerifiedPlanClosesWithoutRequestingOrSharingTheResultAgain() async throws {
+        let write: [String:Any] = ["do":"type","target":"e1","text":"北岸","replace":true]
+        let save: [String:Any] = ["do":"click","target":"e5"]
+        let text = "在留言板里以北岸为题存一份草稿"
+        for split in [false,true] {
+            let script = split ? [act([write]),act([save]),bye] : [act([write,save]),bye]
+            let (e, board, model) = try await rehearse(script,text)
+            await settle(e)
+            XCTAssertEqual(e.planFinish,.local)
+            XCTAssertTrue(board.hasDraft("北岸"))
+            XCTAssertEqual(board.sent,0)
+            XCTAssertEqual(board.saves,1)
+            XCTAssertEqual(e.current.map(\.status),[.verified,.verified])
+            XCTAssertEqual(e.answer?.outcome,.done)
+            XCTAssertEqual(e.report?.goalVerified,true)
+            XCTAssertEqual(model.requests.count,split ? 2 : 1)
+            XCTAssertEqual(e.ledger.events.filter { $0.name == "local_finish" }.count,1)
+            XCTAssertEqual(e.ledger.events.filter { $0.name == "goal_checked" }.count,1)
+            XCTAssertTrue(e.habits.isEmpty)
+            board.close()
+        }
+    }
+
+    func testTheAutomaticCloserNeverTurnsAMissingReceiptIntoSuccess() async throws {
+        let write: [String:Any] = ["do":"type","target":"e1","text":"北岸","replace":true]
+        let save: [String:Any] = ["do":"click","target":"e5"]
+        let text = "在留言板里以北岸为题存一份草稿"
+        let (e,board,model) = try await rehearse([act([write,save]),bye],text)
+        e.actuator.onCue = { _ in 0 }
+        var receipts = 0
+        e.actuator.onCueResult = { [weak board] _, ok in
+            guard ok else { return }
+            receipts += 1
+            if receipts == 2 { board?.status.stringValue = "已存：其他" }
+        }
+        await settle(e)
+        XCTAssertEqual(receipts,2)
+        XCTAssertEqual(board.saves,1)
+        XCTAssertEqual(board.sent,0)
+        XCTAssertNotEqual(e.answer?.outcome,.done)
+        XCTAssertEqual(e.report?.goalVerified,false)
+        XCTAssertFalse(e.ledger.events.contains { $0.name == "local_finish" })
+        XCTAssertEqual(model.requests.count,2)
+    }
+
+    func testPhysicalStopAfterTheFinalActionBlocksBothClosingPaths() async throws {
+        let write: [String:Any] = ["do":"type","target":"e1","text":"北岸","replace":true]
+        let save: [String:Any] = ["do":"click","target":"e5"]
+        for policy in [PlanFinish.model,.local] {
+            let (e,board,model) = try await rehearse([act([write,save]),bye],
+                "在留言板里以北岸为题存一份草稿",finish:policy)
+            e.actuator.onCue = { _ in 0 }
+            var receipts = 0
+            var pending: DeliveryGate.Stop?
+            e.actuator.onCueResult = { [weak e] _, ok in
+                guard ok, let gate = e?.deliveryGate, let token = gate.monitor() else { return }
+                receipts += 1
+                if receipts == 2 { pending = gate.interrupt(token,at:Ledger.now) }
+            }
+            await settle(e)
+            XCTAssertNotNil(pending)
+            XCTAssertTrue(board.hasDraft("北岸"))
+            XCTAssertEqual(board.sent,0)
+            XCTAssertNotEqual(e.answer?.outcome,.done)
+            XCTAssertFalse(e.ledger.events.contains { ["local_finish","goal_checked"].contains($0.name) })
+            XCTAssertEqual(model.requests.count,1)
+            e.stop()
+            board.close()
+        }
+    }
+
     func testTitleAloneIsPartialAndAnExistingDraftNeedsNoReplay() async throws {
         let write = act([["do":"type", "target":"e1", "text":"北岸", "replace":true]])
         let save = act([["do":"click", "target":"e5"]])
         let text = "在留言板里以北岸为题存一份草稿"
-        let (e, board, model) = try await rehearse([write, bye, save, bye, bye], text)
+        let (e, board, model) = try await rehearse([write, bye, save, bye, bye], text, finish:.model)
         await settle(e)
         XCTAssertFalse(board.hasDraft("北岸"))
         XCTAssertEqual(e.answer?.outcome, .partial)

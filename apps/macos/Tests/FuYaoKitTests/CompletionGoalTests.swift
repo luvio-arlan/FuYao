@@ -15,8 +15,8 @@ final class CompletionGoalTests: XCTestCase {
         let revised = Skills.completionGoal("以南岸为题存一份草稿")
         XCTAssertFalse(revised.check(.init(values: ["北岸"], savedTitle: "北岸", noSubmission: true)).complete)
         let field = Skills.completionGoal("工号填入「00042」，先不要提交。")
-        XCTAssertTrue(field.check(.init(values: ["00042"])).complete)
-        XCTAssertFalse(field.check(.init(values: ["42"])).complete)
+        XCTAssertTrue(field.check(.init(values: ["00042"], noSubmission: true)).complete)
+        XCTAssertFalse(field.check(.init(values: ["42"], noSubmission: true)).complete)
         let url = Skills.completionGoal("Open https://example.org/a?q=1")
         XCTAssertTrue(url.check(.init(document: "https://example.org/a?q=1")).complete)
         XCTAssertFalse(url.check(.init(document: "https://example.org/a?q=2")).complete)
@@ -93,12 +93,23 @@ final class CompletionGoalTests: XCTestCase {
             .init(label: "工号", text: "00042"), .init(label: "部门", text: "设计")
         ])
         for values: [String?] in [["42", "设计"], ["00042", "研发"], [nil, "设计"], ["00042"]] {
-            XCTAssertEqual(goal.check(.init(values: values)).missing, 1)
+            XCTAssertEqual(goal.check(.init(values: values, noSubmission: true)).missing, 1)
         }
-        XCTAssertEqual(goal.check(.init(values: ["设计", "00042"])).missing, 2)
-        XCTAssertTrue(goal.check(.init(values: ["00042", "设计"])).complete)
+        XCTAssertEqual(goal.check(.init(values: ["设计", "00042"], noSubmission: true)).missing, 2)
+        XCTAssertTrue(goal.check(.init(values: ["00042", "设计"], noSubmission: true)).complete)
         XCTAssertFalse(CompletionGoal(kind: .fields).check(.init()).complete)
         XCTAssertFalse(CompletionGoal(kind: .unresolved).check(.init(values: ["00042"])).complete)
+    }
+
+    func testATextMatchWithoutASubmissionWitnessCannotCompleteAForm() {
+        let goal = CompletionGoal(kind:.fields,fields:[.init(label:"工号",text:"00042")])
+        for values: [String?] in [["00042"],["00042","extra"]] {
+            let v = goal.assess(.init(values:values),loose:0,progressed:true)
+            XCTAssertFalse(v.check.complete)
+            XCTAssertEqual(v.outcome,.partial)
+            XCTAssertGreaterThan(v.unverified,0)
+        }
+        XCTAssertFalse(goal.check(.init(values:["00042","extra"],noSubmission:true)).complete)
     }
 
     func testBrowserVisibilityOrSimilarURLIsInsufficient() {

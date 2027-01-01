@@ -60,8 +60,7 @@ struct CompletionBinding {
         receipt = goal.kind == .draft ? Self.receipt(in: shot) : nil
     }
 
-    /// A proposal may only advance the original plan, including when the
-    /// first streamed step arrives before the provider closes the response.
+    /// A complete proposal may only advance the original plan.
     func fence(verb: String, params: [String: String], shot: Scan.Shot?, raw: Int?) -> FormFence? {
         guard let shot, !shot.partial, window.matches(shot), let raw, shot.refs.indices.contains(raw) else { return nil }
         let element = shot.refs[raw]
@@ -78,7 +77,7 @@ struct CompletionBinding {
         return fence.ready(element) ? fence : nil
     }
 
-    func read(_ goal: CompletionGoal) async -> CompletionGoal.Readback {
+    func read(_ goal: CompletionGoal, after proof: SceneSample? = nil) async -> CompletionGoal.Readback {
         guard window.current(), let expected = goal.fields else { return .init() }
         let shot = await Scan.capture(window.pid)
         guard !Task.isCancelled, !shot.partial, window.matches(shot), window.current() else { return .init() }
@@ -97,7 +96,11 @@ struct CompletionBinding {
             saved = String(text.dropFirst(3))
         }
         guard window.current() else { return .init() }
-        guard state != nil else { return .init() }
+        guard plan.acceptsReadback(state,values:values,allowSave:goal.kind == .draft) else { return .init() }
+        if let proof {
+            guard let sample = shot.sample, LiveScene.current(sample),
+                  sample.isFreshSuccessor(of:proof,now:UInt64(Ledger.now)) else { return .init() }
+        }
         return .init(values: values, savedTitle: saved, noSubmission: true)
     }
 }
