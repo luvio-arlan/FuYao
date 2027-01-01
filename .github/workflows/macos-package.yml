@@ -13,7 +13,7 @@ jobs:
       FUYAO_LOCAL: "0"
       HOMEBREW_NO_AUTO_UPDATE: "1"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Check build tools
@@ -28,11 +28,25 @@ jobs:
           protoc --version
           cargo fetch --locked --manifest-path Core/Cargo.toml
       - name: Verify native targets and fixtures
-        run: ./scripts/verify.sh
+        shell: bash
+        run: ./scripts/verify.sh 2>&1 | tee "$RUNNER_TEMP/verify.log"
       - name: Build and inspect installer
-        run: ./scripts/build_distribution.sh
+        shell: bash
+        run: ./scripts/build_distribution.sh 2>&1 | tee "$RUNNER_TEMP/image.log"
+      - name: Report failures in the checks view
+        if: failure()
+        run: |
+          for log in "$RUNNER_TEMP/verify.log" "$RUNNER_TEMP/image.log"; do
+            [[ -f "$log" ]] || continue
+            LC_ALL=C awk '
+              /failed|error:|FAIL:|ERROR:|panic|No such file|not found|^Rust:|^Swift:|^✗/ && n++ < 12 {
+                gsub(/%/, "%25")
+                printf "::error title=macOS::%.360s\n", $0
+              }
+            ' "$log"
+          done
       - name: Store the inspected image
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: FuYao-macOS-${{ github.sha }}
           path: |
