@@ -1,19 +1,45 @@
 """Paired sensing schedules must keep exposure, noise and deadlines fixed."""
 import hashlib
 import json
+import math
+import platform
 import random
 import unittest
+from dataclasses import replace
 
 from compare_motion import generate
-from compare_refresh import shift, late_sample
+from compare_refresh import late_sample, shift
+
+
+def snapshot(trial):
+    """Only the sinusoidal trajectory depends on the platform's libm."""
+    payload = trial.payload(3)
+    if trial.group != "curve":
+        return payload, trial.truth
+    payload["history"] = [[t, round(x, 9), round(y, 9)] for t, x, y in trial.history]
+    return payload, tuple(round(v, 9) for v in trial.truth)
 
 
 class RefreshComparison(unittest.TestCase):
+    def test_only_subpixel_sine_roundoff_is_ignored(self):
+        trial = generate(random.Random(936210))[1]
+        self.assertEqual(trial.group, "curve")
+        x, y = trial.truth
+        self.assertEqual(snapshot(trial), snapshot(replace(trial, truth=(math.nextafter(x, math.inf), y))))
+        self.assertNotEqual(snapshot(trial), snapshot(replace(trial, truth=(x + 1e-6, y))))
+        self.assertNotEqual(snapshot(trial), snapshot(replace(trial, early=math.nextafter(trial.early, 0.))))
+
     def test_old_benchmark_stays_frozen(self):
         rng = random.Random(936210)
-        payloads = [(t.payload(3), t.truth) for _ in range(100) for t in generate(rng)]
-        self.assertEqual(hashlib.sha256(json.dumps(payloads).encode()).hexdigest(),
-                         "9f3b52434735b2af95d8b938f76038e824b342432a7bb4b3a7588b0553efb2ee")
+        trials = [t for _ in range(100) for t in generate(rng)]
+        portable = [snapshot(t) for t in trials]
+        self.assertEqual(hashlib.sha256(json.dumps(portable).encode()).hexdigest(),
+                         "da53f4a141013bb4ccbb32d715643ae13bae8a201ca6f53fdb12e0223ae2a495")
+        # Also keep the original bit-exact checksum on its reference platform.
+        if platform.machine() == "x86_64" and platform.libc_ver()[0] == "glibc":
+            raw = [(t.payload(3), t.truth) for t in trials]
+            self.assertEqual(hashlib.sha256(json.dumps(raw).encode()).hexdigest(),
+                             "9f3b52434735b2af95d8b938f76038e824b342432a7bb4b3a7588b0553efb2ee")
 
     def test_interpolate_both_arcs_and_keep_the_actual_deadline(self):
         rng = random.Random(122)

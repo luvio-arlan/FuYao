@@ -92,8 +92,8 @@ public struct GuidePlacement: Sendable {
                                     y: box.midY + (vertical ? d * (box.height / 2 + 5) : 0))
                     let span = d * (vertical ? a.y - t.y : a.x - t.x)
                     guard span >= 12, !box.intersects(b) else { continue }
-                    let distance = hypot(a.x - t.x, a.y - t.y)
-                    let delta = abs(shift) == reach ? 0.0 : 16.0
+                    let distance: CGFloat = hypot(a.x - t.x, a.y - t.y)
+                    let delta: CGFloat = abs(shift) == reach ? 0 : 16
                     var score = distance * 0.45 + CGFloat(rank * 8) + delta + gap * 0.6
                     if let best, score >= best.score { continue }
                     let corridor = CGRect(x: min(a.x, t.x), y: min(a.y, t.y),

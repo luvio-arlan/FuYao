@@ -302,6 +302,7 @@ python3 -B scripts/compare_wait.py "$out/e5" --repeat 20
 - 用户已授权发布 GitHub 版本及安装包，仅支持 Apple 芯片。原打包只得到本地应用，未见现有 release、标签或构建任务。版本从 0.6.1（5）升至 0.7.0（6），保留应用标识。新增[镜像构建和回读](ENGINEERING.md#分发前核对)。本机辅助服务版本不变。
 - Linux 脚本测试覆盖错误平台、版本混入、清单、尾标、替换和软链接。4 项通过，Python 全量 98 项，Rust 327 和云端门禁通过。尚未产出或发布安装包，不能用 Linux 结果替代 Mac 的打包和首次启动验证。下一步在 macOS 26 arm64 构建并回读 DMG。回退时保留 0.6.1 基线与旧应用副本。
 - 手工列表漏掉 `test_plan_meter` 和 `test_portable_plans` 的 4 项。自 `8f5bbef` 起清理门禁，改为先编译调试版 FFI 再自动发现测试，Linux 门禁 Rust 327、Python 103 通过。Mac 第一次排队容量不足，改用标准 `macos-latest` 后开始验证，原生测试阶段未通过。下一次以检查页诊断为准。
+- `6351517` 在 Apple 芯片上发现 CoreText 字宽与标签评分混用 Double 和 CGFloat、E9 的曲线轨迹摘要不同。显式使用 CGFloat。模拟正弦值向上或向下移动一个最小浮点步长都能改变旧摘要，按工程手册在原平台保留旧校验值，补充跨平台校验。Linux 两版 Python 均复核，需继续跑 Mac 门禁。
 
 ## 接下来如何推进
 

@@ -147,7 +147,7 @@ enum Eyes {
             c.stroke(r)
             let line = CTLineCreateWithAttributedString(NSAttributedString(string: String(i + 1), attributes: [
                 .init(kCTFontAttributeName as String): font, .init(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1)]))
-            let wide = CTLineGetTypographicBounds(line, nil, nil, nil) + 7
+            let wide = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) + 7
             let tag = CGRect(x: min(max(0, r.minX - 1), CGFloat(w) - wide), y: min(r.maxY, CGFloat(h) - 18), width: wide, height: 18)
             c.setFillColor(ink)
             c.fill(tag)
