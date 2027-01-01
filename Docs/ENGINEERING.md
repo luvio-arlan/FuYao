@@ -347,6 +347,20 @@ python3 -B scripts/compare_readers.py "$d/read" --fps 15 --lighthouse "$d/sea.mp
 ./scripts/test_portable_swift.sh --filter 'ShotReadersTests|EditBoardTests|EditSessionTests|ShotAllocatorTests'
 ```
 
+### 剪辑软件的独立验收
+
+E11d 使用 Linux 隔离图形会话、Kdenlive 24.12.3、MLT 7.30、FFmpeg 7.1 和自制灯塔素材。在空工程导入一份 320 × 180、15 fps、540 帧、无声的 `海风.mp4`。用 E11b 的 `lighthouse.json` 取六个起点。每段在素材监视器标记末帧 O、首帧 I（含首尾）。项目监视器归零，从最后一段开始用 V 插到 V1 最前面。每步保存后读取工程，再动下一段。换结尾时先定位工程第 150 帧，B 覆盖最后 30 帧。
+
+只在自己的合成工程上用相同 MLT 配置分别解码原片和保存后的工程，写为 FFV1、yuv422p、无声的 MKV。核验器只读 XML 和这两份文件，不运行工程，也不发送键鼠事件。检查单轨来源、区间、顺序、嵌套输出时钟、渲染帧数、帧间隔和每帧 SHA-256。
+
+```sh
+python3 -B scripts/edit_check/kdenlive.py lighthouse.json draft.kdenlive source.mkv draft.mkv
+python3 -B scripts/edit_check/kdenlive.py lighthouse.json changed.kdenlive source.mkv changed.mkv --ending 510
+PYTHONPATH=scripts python3 -B -m unittest test_compare_edits
+```
+
+范围仅限这份单视频轨练习，勿据此确认带转场、变速、音轨或第三方工程的结果。[实测](evidence/editor-linux.csv) 中空白表示未渲染。
+
 ### 单击能否核验
 
 保留原 AX 对象和角色。[BoundClick](../apps/macos/Sources/FuYaoKit/BoundClick.swift) 对普通单击检查原输入框焦点、单选项或标签的选中状态、开关的二态反转、展开状态的反转。登记过的草稿按钮要求同一表单多一次保存、全部可见值与新存档逐字节一致、提交数不变。其他区域刷新不能证明这些结果。带表单约束的操作继续用原有整组核验。

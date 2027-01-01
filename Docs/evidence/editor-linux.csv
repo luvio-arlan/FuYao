@@ -1,0 +1,6 @@
+operation,source_start_frames,lengths_in_frames,expected_total,outer_total,rendered,verdict
+insert_at_end,0|89|29,29|30|1,60,60,,split_last_frame
+prepend_at_zero,0|89|193|315|383|450,30|30|30|30|30|30,180,180,180,match
+overwrite_ending,0|89|193|315|383|510,30|30|30|30|30|30,180,180,180,match
+editor_undo,0|89|193|315|383|450,30|30|30|30|30|30,180,151,151,truncated
+redo_then_restore_ending,0|89|193|315|383|450,30|30|30|30|30|30,180,180,180,match
