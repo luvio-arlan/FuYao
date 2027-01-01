@@ -8,9 +8,7 @@ enum WindowWords {
     typealias Word = VisualWord
 
     static func screenRect(_ normalized: CGRect, in window: CGRect) -> CGRect {
-        CGRect(x: window.minX + window.width * normalized.minX,
-               y: window.minY + window.height * (1 - normalized.maxY),
-               width: normalized.width * window.width, height: normalized.height * window.height)
+        VisualRegion.project(normalized, in: window)
     }
 
     /// 同一处的同一个字，两次认出来偶尔差一两笔，不算变化。数字自己会跳，也不算。
@@ -57,10 +55,28 @@ enum WindowWords {
         return request
     }
 
-    static func words(_ frame: WindowCapture.Frame, excluding areas: [CGRect]) throws -> [Word] {
+    /// E10 keeps the scale and minimum physical character height fixed.
+    /// Production sightings still use the entire masked window.
+    static func words(_ frame: WindowCapture.Frame, excluding areas: [CGRect],
+                      around target: CGRect? = nil) throws -> [Word] {
         try Task.checkCancellation()
         let request = request()
-        try VNImageRequestHandler(cgImage: Eyes.scaled(frame.image, side: 1900), options: [:]).perform([request])
+        let full = Eyes.scaled(frame.image, side: 1900)
+        let image: CGImage, bounds: CGRect
+        if let target {
+            let pixels = CGSize(width: full.width, height: full.height)
+            guard let area = VisualRegion(window: frame.bounds, pixels: pixels, target: target),
+                  let local = full.cropping(to: area.crop), local.width == Int(area.crop.width),
+                  local.height == Int(area.crop.height) else { throw AX.Failure.changed }
+            request.minimumTextHeight = min(1, request.minimumTextHeight * Float(full.height)/Float(local.height))
+            image = local
+            bounds = area.bounds
+        } else {
+            image = full
+            bounds = frame.bounds
+        }
+        try Task.checkCancellation()
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
         try Task.checkCancellation()
         return (request.results ?? []).compactMap { result -> Word? in
             // 系统只给 0.3、0.5、1 三档，认对的中文也常是 0.5。点之前还会重读核对。
@@ -68,7 +84,7 @@ enum WindowWords {
             let text = best.string.trimmingCharacters(in: .whitespacesAndNewlines)
             // 最低一档里，短的多半是把图标看成了字；三个字母以上的才收，比如「Play all」。
             guard best.confidence >= 0.45 || text.filter(\.isLetter).count >= 3 else { return nil }
-            let rect = screenRect(result.boundingBox, in: frame.bounds)
+            let rect = screenRect(result.boundingBox, in: bounds)
             guard !text.isEmpty, text.count <= 64, !AX.sensitiveName(text), rect.isUsable,
                   rect.height >= 6, !areas.contains(where: { $0.intersects(rect) }) else { return nil }
             return Word(text: text, rect: rect, id: frame.id, confidence: best.confidence)

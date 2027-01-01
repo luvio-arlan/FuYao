@@ -102,13 +102,6 @@ struct ObservationFrame: Sendable {
     }
 }
 
-extension CGRect {
-    var isUsable: Bool {
-        !isNull && !isInfinite && !isEmpty && width.isFinite && height.isFinite &&
-        origin.x.isFinite && origin.y.isFinite && width > 1 && height > 1
-    }
-}
-
 #if !FUYAO_PORTABLE
 extension ObservationFrame {
     init(_ shot: Scan.Shot, words: [WindowWords.Word] = []) throws {

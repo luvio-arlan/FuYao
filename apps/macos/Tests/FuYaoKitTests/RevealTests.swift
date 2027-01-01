@@ -114,6 +114,34 @@ final class RevealTests: XCTestCase {
         let seen = try WindowWords.words(frame, excluding: []).map(\.text)
         XCTAssertEqual(seen, ["搜索音乐", "Play all"])
     }
+
+    func testVisionCropKeepsWindowCoordinatesSuffixAndMasks() throws {
+        let size = CGSize(width: 1664, height: 1024)
+        let bounds = CGRect(x: -1155.25, y: -405.5, width: size.width/1.6, height: size.height/1.6)
+        func scene(_ text: String) throws -> WindowCapture.Frame {
+            let c = try XCTUnwrap(CGContext(data: nil, width: Int(size.width), height: Int(size.height),
+                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            c.setFillColor(CGColor(gray: 1, alpha: 1))
+            c.fill(CGRect(origin: .zero, size: size))
+            for (s, x, y) in [(text, 630, 303), ("保存", 42, 810)] {
+                c.textPosition = CGPoint(x: x, y: y)
+                let t = NSAttributedString(string: s, attributes: [.font: NSFont.systemFont(ofSize: 42)])
+                CTLineDraw(CTLineCreateWithAttributedString(t), c)
+            }
+            return WindowCapture.Frame(image: try XCTUnwrap(c.makeImage()), bounds: bounds, id: 7)
+        }
+        let frame = try scene("保存")
+        let words = try WindowWords.words(frame, excluding: [])
+        let target = try XCTUnwrap(words.first { $0.text == "保存" && $0.center.y > bounds.midY })
+        let local = try WindowWords.words(frame, excluding: [], around: target.rect)
+        XCTAssertEqual(local.count, 1)
+        XCTAssertTrue(target.present(at: target.center, among: local, window: 7, bounds: bounds, masks: []))
+        let changed = try WindowWords.words(scene("保存并发送"), excluding: [], around: target.rect)
+        XCTAssertFalse(target.present(at: target.center, among: changed, window: 7, bounds: bounds, masks: []))
+        XCTAssertTrue(try WindowWords.words(frame, excluding: [target.rect], around: target.rect).isEmpty)
+        XCTAssertThrowsError(try WindowWords.words(frame, excluding: [], around: .null))
+    }
 }
 
 extension RevealTests {

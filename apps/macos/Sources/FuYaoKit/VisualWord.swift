@@ -49,7 +49,7 @@ struct VisualWord: Sendable, Equatable {
     private func usable(in bounds: CGRect, avoiding masks: [CGRect]) -> Bool {
         id != 0 && (0.45...1).contains(confidence)
             && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && rect.isUsable && bounds.contains(rect)
+            && bounds.encloses(rect)
             && masks.allSatisfy { $0.isUsable && !$0.intersects(rect) }
     }
 
@@ -60,13 +60,13 @@ struct VisualWord: Sendable, Equatable {
         guard id == window, bounds.isUsable, usable(in: bounds, avoiding: masks),
               abs(point.x - center.x) <= 3, abs(point.y - center.y) <= 3 else { return false }
         let footprint = CGRect(x: point.x - 1, y: point.y - 1, width: 2, height: 2)
-        guard rect.contains(footprint) else { return false }
+        guard rect.encloses(footprint) else { return false }
         var found = false
         for word in words {
             guard word.id == window, word.rect.isUsable else { return false }
             if !word.rect.intersects(footprint) { continue }
             guard !found, matches(word), word.usable(in: bounds, avoiding: masks),
-                  word.rect.contains(footprint) else { return false }
+                  word.rect.encloses(footprint) else { return false }
             found = true
         }
         return found

@@ -254,6 +254,12 @@ ScreenCaptureKit 候选要求进程、层、几何和已知标题相容。空标
 
 Mac 上先执行 `(cd apps/macos && swift test --filter 'VisualWordTests|VisualEvidenceTests|RevealTests')`，再在自有窗口分别注入按钮替换、弹窗遮挡、同字异义、识字后换焦点和撤销录屏许可。记录误发、放弃、按下前帧龄和人工核对结果。Linux 的替身不能判断系统实际命中和 Vision 的置信度分布。
 
+### 局部重读实验
+
+E10 在 Linux 使用隔离 Python 环境里的 Pillow 13.0.0、tesserocr 2.13.0（Tesseract 5.5.4）。只绘制实验用的合成窗口。需要 Debian 的 `fonts-noto-cjk`、`tesseract-ocr-chi-sim` 和 `tesseract-ocr-eng` 数据。设置 `TESSDATA_PREFIX` 指向含这两个语言文件的目录。运行 `python3 -B scripts/compare_read.py > "$envdir/read.csv"`。Swift 6 编译生产几何和标签核验。种子 729031，每种语言 64 个布局，1160 × 740 灰阶图，四档字号、四档缩放和浅深背景。第一次只用整图找原字。初始未找到的计入各组分母，未执行重读所以没有耗时。用固定语言顺序和稀疏文字模式，重读顺序随机。耗时从设置同一张完整图起至读取文字框结束，含设置区域，未计作图、Swift 进程、截图或 AX。CSV 的 250 ms 只算识字，实际执行还要留出系统调用时间。
+
+旧框左右各加一个像素、上下各六个像素是刻意裁掉上下文的对照。留白组左右各加五倍文字高度且至少 80 点，上下各加两倍高度且至少 28 点。按实际像素边界向外取整，裁切不改变识别分辨率，原图遮罩不变。裁切和判断进程都不接收场景类型。行级置信度仅为本引擎读数，不能换算为 Vision 分数。Mac 运行 `(cd apps/macos && swift test --filter RevealTests/testVisionCropKeepsWindowCoordinatesSuffixAndMasks)`。Vision 实验调用 `WindowWords.words(_:excluding:around:)`，日常投递仍用整窗。
+
 ### 手动指引的点击
 
 `GuideContact` 只用于用户手动走到下一步，不能签发自动操作许可。按下和松开都要求这次显示未更换、事件来自同一目标进程、目标窗口仍在前台且可读、未受保护、同一对象与裁剪框仍可见，系统返回的实际命中是原控件或通向原控件的非交互子节点。事件须晚于显示或与显示同刻，在最终复核时不超过 250 ms。拖离超过 5 点、显示失效、其他控件遮挡、目标身份变更或无法证明，都不能让自动提示跳到下一步。可手动说“下一步”。不截获用户点击，也不额外申请权限。

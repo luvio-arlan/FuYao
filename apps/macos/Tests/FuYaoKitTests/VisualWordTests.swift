@@ -43,6 +43,19 @@ final class VisualWordTests: XCTestCase {
         XCTAssertFalse(original.present(at: point, among: [original], window: 8, bounds: clipped, masks: []))
     }
 
+    func testFractionalCoordinatesDoNotRejectAnIdenticalReadingOrRoundOutward() {
+        let canvas = CGRect(x: 0, y: 0, width: 732, height: 488.8)
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for width in 40...60 {
+                let box = CGRect(x: 440/scale, y: 120/scale, width: Double(width)/scale, height: 30/scale)
+                let a = VisualWord(text: "保存", rect: box, id: 1, confidence: 0.88)
+                XCTAssertTrue(a.present(at: a.center, among: [a], window: 1, bounds: canvas, masks: []))
+                let clipped = CGRect(x: box.minX.nextUp, y: 0, width: 732, height: 488.8)
+                XCTAssertFalse(a.present(at: a.center, among: [a], window: 1, bounds: clipped, masks: []))
+            }
+        }
+    }
+
     func testSyntheticProbesAndUncertainReadingsAreNotTargets() {
         for test in [word(id: 0), word(""), word(" \n"), word(confidence: 0.3),
                      VisualWord(text: "保存", rect: box, id: 8),

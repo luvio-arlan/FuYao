@@ -68,7 +68,7 @@ def build(tmp):
     ffi.mkdir()
     shutil.copy(src / "CoreFFI/include/fuyacore.h", ffi)
     (ffi / "module.modulemap").write_text('module CoreFFI { header "fuyacore.h" export * }\n')
-    names = "Brain ShortPlan TargetWait ObservationFrame SceneSample CompletionGoal FormPlan FormTransaction Language Skills Interaction RustCore"
+    names = "Brain ShortPlan TargetWait ObservationFrame ScreenGeometry SceneSample CompletionGoal FormPlan FormTransaction Language Skills Interaction RustCore"
     binary = tmp / "loop"
     subprocess.run(["swiftc", "-swift-version", "6", "-O", "-whole-module-optimization",
                     "-D", "FUYAO_PORTABLE", "-parse-as-library", "-I", str(ffi),
