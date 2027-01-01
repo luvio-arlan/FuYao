@@ -59,6 +59,25 @@ public struct GuideTarget {
         return path.visibleFrame(in: bounds)
     }
 
+    /// A guide is click-through. Require the live recipient, including
+    /// passive children of the original control, on both down and up.
+    public func contact(at point: CGPoint, displayed: CGRect, since: TimeInterval,
+                        event: TimeInterval, process: Int64) -> GuideContact? {
+        guard let marker = step?.marker, process == Int64(pid),
+              GuideContact.fresh(since:since,event:event,now:ProcessInfo.processInfo.systemUptime),
+              displayed.isUsable, displayed.contains(point),
+              Float(point.x).isFinite, Float(point.y).isFinite,
+              !DesktopSession.unavailable, anchor.app.isActive, AX.may(anchor.app.bundleIdentifier)
+        else { return nil }
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(point.x),Float(point.y),&hit) == .success,
+              let hit, anchor.contains(hit), !AX.protected(hit),
+              Actuator.Binding.leads(from:hit,to:element),
+              let frame = currentFrame, anchor.app.isActive, !DesktopSession.unavailable else { return nil }
+        return GuideContact(marker:marker,at:point,displayed:displayed,observed:frame,
+                            since:since,event:event,now:ProcessInfo.processInfo.systemUptime)
+    }
+
     /// Some AX providers omit movement notifications. The platform also
     /// revalidates on input and expires the overlay even on those providers.
     public func observeGeometry(using observer: AXObserver) {

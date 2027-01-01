@@ -1,4 +1,4 @@
-import CoreGraphics
+import Foundation
 
 /// AX coordinates throughout. Negative origins and a display above the main one
 /// are valid. Renderers convert the extent to native window coordinates once.

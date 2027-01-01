@@ -1,4 +1,4 @@
-import CoreGraphics
+import Foundation
 
 /// AX coordinates use a top-left origin in global screen space. Describe a
 /// control relative to its own window, including on a secondary display.

@@ -53,6 +53,36 @@ final class GuidedStepsTests: XCTestCase {
         XCTAssertEqual(press.released(at:end,in:frame,marker:id),id)
     }
 
+    func testGuideRequiresTwoFreshHitsOnTheSameDisplayedControl() throws {
+        let id = UUID(), frame = CGRect(x:-230,y:88,width:100,height:36)
+        let point = CGPoint(x:-198,y:100)
+        func hit(_ at: Double, marker: UUID? = nil, since: Double = 10, now: Double? = nil,
+                 dx: CGFloat = 0, shift: CGFloat = 0) -> GuideContact? {
+            .init(marker:marker ?? id,at:CGPoint(x:point.x+dx,y:point.y),displayed:frame,
+                  observed:frame.offsetBy(dx:shift,dy:0),since:since,event:at,now:now ?? at)
+        }
+        let press = try XCTUnwrap(hit(10.1))
+        XCTAssertEqual(press.released(try XCTUnwrap(hit(10.4,dx:4))),id)
+        XCTAssertNil(press.released(hit(10.4,marker:UUID())))
+        XCTAssertNil(press.released(hit(10.4,dx:6)))
+        XCTAssertNil(press.released(hit(10.4,since:10.3)))
+        XCTAssertNil(press.released(hit(10.05)))
+        XCTAssertNil(press.released(nil))
+        XCTAssertNil(hit(10.1,shift:1))
+        XCTAssertNil(hit(10.1,dx:120))
+        XCTAssertNil(hit(10.1,now:10.09))
+        XCTAssertNil(hit(10.1,since:10.2))
+        XCTAssertNil(hit(10.1,now:10.351))
+        XCTAssertNotNil(hit(10,now:10.25))
+        XCTAssertNil(hit(.nan))
+        XCTAssertNil(hit(.infinity))
+        XCTAssertNil(hit(10.2,now:.infinity))
+        XCTAssertNil(hit(10.2,since:0))
+        XCTAssertNil(GuideContact(marker:id,at:point,displayed:frame,observed:nil,since:10,event:10.1,now:10.1))
+        XCTAssertTrue(press.follows(point,frame:frame,marker:id))
+        XCTAssertFalse(press.follows(CGPoint(x:-189,y:100),frame:frame,marker:id))
+    }
+
     func testChineseAndEnglishTravelThroughTheSharedRouter() throws {
         for request in ["依次指给我看：Title、Body、Send", "Show me in order: Title, Body, then Send"] {
             let turn = try Skills.resolve(request,.init(),previous:.ask)

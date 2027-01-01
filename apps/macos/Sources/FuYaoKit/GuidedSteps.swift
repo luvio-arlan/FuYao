@@ -1,4 +1,7 @@
+import Foundation
+#if !FUYAO_PORTABLE
 import AppKit
+#endif
 
 /// A named walkthrough is deliberately much smaller than an action plan.
 /// It can move a cursor between labels. It has no keyboard, mouse, file or
@@ -54,6 +57,7 @@ extension Parsed.Command {
     }
 }
 
+#if !FUYAO_PORTABLE
 @MainActor
 struct WindowWalk {
     let window: Actuator.Window
@@ -155,6 +159,8 @@ extension TaskEngine {
     }
 }
 
+#endif
+
 /// Coordinates here use the AX top-left origin. Only an ordinary click counts
 /// as visiting a guide. Selecting text, dragging away and clicking the bubble
 /// itself are deliberately not treated as confirmation of anything.
@@ -174,5 +180,40 @@ public struct GuidePress: Sendable {
         guard marker == self.marker, current == control, control.contains(point),
               hypot(point.x - origin.x, point.y - origin.y) <= 5 else { return nil }
         return marker
+    }
+}
+
+/// Evidence from one end of a manual click. Geometry alone cannot create
+/// this value outside FuYaoKit. It carries no permission to perform an edit.
+public struct GuideContact: Sendable {
+    private let press: GuidePress
+    private let marker: UUID
+    private let point: CGPoint
+    private let frame: CGRect
+    private let since, event: TimeInterval
+
+    static func fresh(since: TimeInterval, event: TimeInterval, now: TimeInterval) -> Bool {
+        since > 0 && since <= event && event <= now && now - event <= 0.25
+    }
+
+    init?(marker: UUID, at point: CGPoint, displayed: CGRect, observed: CGRect?,
+          since: TimeInterval, event: TimeInterval, now: TimeInterval) {
+        guard observed == displayed, Self.fresh(since:since,event:event,now:now),
+              let press = GuidePress(marker:marker,at:point,in:displayed) else { return nil }
+        self.press = press
+        self.marker = marker
+        self.point = point
+        self.frame = displayed
+        self.since = since
+        self.event = event
+    }
+
+    public func follows(_ point: CGPoint, frame: CGRect, marker: UUID) -> Bool {
+        press.released(at:point,in:frame,marker:marker) != nil
+    }
+
+    public func released(_ end: GuideContact?) -> UUID? {
+        guard let end, end.since == since, end.event >= event else { return nil }
+        return press.released(at:end.point,in:end.frame,marker:end.marker)
     }
 }

@@ -14,6 +14,7 @@ final class Marks: NSObject {
         let window: NSPanel
         var frame: CGRect
         var placement: GuidePlacement?
+        var displayedAt: TimeInterval = 0
     }
     private var pins: [Spot] = []
     var obstacle: () -> CGRect? = { nil }
@@ -22,7 +23,7 @@ final class Marks: NSObject {
     private var fade: Task<Void, Never>?
     private var layout: Task<Void, Never>?
     private var watch: Any?
-    private var press: GuidePress?
+    private var press: GuideContact?
     var visited: (UUID) -> Void = { _ in }
     var interrupted: () -> Void = {}
     private var observer: AXObserver?
@@ -39,11 +40,13 @@ final class Marks: NSObject {
     }
 
     func add(_ rect: CGRect, _ note: String, target: GuideTarget? = nil, ordinal: Int? = nil) -> Bool {
-        guard pins.count < 6 else { return false }
         if let prior = pins.firstIndex(where: { $0.frame == rect }) {
-            if pins[prior].note == note { return true }
+            if pins[prior].target == nil, target == nil, pins[prior].note == note,
+               pins[prior].ordinal == ordinal, pins[prior].window.isVisible { return true }
+            press = nil
             pins.remove(at: prior).window.close()
         }
+        guard pins.count < 6 else { return false }
         let w = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         w.isOpaque = false
         w.backgroundColor = .clear
@@ -77,8 +80,9 @@ final class Marks: NSObject {
                 case .leftMouseDown, .leftMouseUp, .leftMouseDragged:
                     // Quartz and AX both use top-left global display points.
                     // Never resample a cursor that moved since this event.
-                    guard let location = event.cgEvent?.location else { self.press = nil; return }
-                    self.hit(location, kind: event.type)
+                    guard let cg = event.cgEvent else { self.press = nil; return }
+                    self.hit(cg.location,kind:event.type,time:Double(cg.timestamp)/1_000_000_000,
+                             process:cg.getIntegerValueField(.eventTargetUnixProcessID))
                 case .scrollWheel, .rightMouseDown: self.clear()
                 default: self.press = nil; self.scheduleRefresh()
                 }
@@ -110,8 +114,16 @@ final class Marks: NSObject {
             self.layout = nil
             for i in self.pins.indices.reversed() {
                 guard let target = self.pins[i].target else { continue }
-                if let frame = target.currentFrame { self.pins[i].frame = frame }
-                else { self.pins.remove(at: i).window.close() }
+                if let frame = target.currentFrame {
+                    if self.pins[i].frame != frame {
+                        self.press = nil
+                        self.pins[i].displayedAt = 0
+                        self.pins[i].frame = frame
+                    }
+                } else {
+                    self.press = nil
+                    self.pins.remove(at: i).window.close()
+                }
             }
             if self.pins.isEmpty { self.clear() } else { self.redraw() }
         }
@@ -132,11 +144,13 @@ final class Marks: NSObject {
             let size = CGSize(width: min(255, max(32, width + pad)), height: width + pad > 255 ? 54 : 34)
             guard let screen = screens.first(where: { $0.contains(center) }),
                   let position = GuidePlacement(target: p.frame, label: size, screen: screen, avoiding: avoid) else {
+                press = nil
+                pins[i].displayedAt = 0
                 p.window.orderOut(nil)
                 continue
             }
             avoid.append(position.tag)
-            if pins[i].placement?.ring == position.ring, pins[i].placement?.tag == position.tag,
+            if p.displayedAt > 0, pins[i].placement?.ring == position.ring, pins[i].placement?.tag == position.tag,
                let host = p.window.contentView as? NSHostingView<GuideDrawing>, host.rootView.order == order, p.window.isVisible { continue }
             let drawing = GuideDrawing(place: position, note: p.note, order: order, animate: pins[i].placement == nil)
             pins[i].placement = position
@@ -148,19 +162,24 @@ final class Marks: NSObject {
             if DevScript.quiet { DevScript.park(p.window); continue }
             #endif
             p.window.orderFrontRegardless()
+            pins[i].displayedAt = ProcessInfo.processInfo.systemUptime
         }
     }
 
-    private func hit(_ cursor: CGPoint, kind: NSEvent.EventType) {
-        if let pin = pins.first, let id = pin.target?.step?.marker {
+    private func hit(_ cursor: CGPoint, kind: NSEvent.EventType, time: TimeInterval, process: Int64) {
+        if let pin = pins.first, let target = pin.target, let id = target.step?.marker {
+            guard pin.window.isVisible, pin.displayedAt > 0 else { press = nil; scheduleRefresh(); return }
+            func contact() -> GuideContact? {
+                target.contact(at:cursor,displayed:pin.frame,since:pin.displayedAt,event:time,process:process)
+            }
             switch kind {
             case .leftMouseDown:
-                press = GuidePress(marker: id, at: cursor, in: pin.frame)
+                press = contact()
                 if press == nil { scheduleRefresh() }
             case .leftMouseDragged:
-                if press?.released(at: cursor, in: pin.frame, marker: id) == nil { press = nil }
+                if press?.follows(cursor,frame:pin.frame,marker:id) != true { press = nil }
             case .leftMouseUp:
-                let accepted = press?.released(at: cursor, in: pin.frame, marker: id)
+                let accepted = press?.released(contact())
                 press = nil
                 if let accepted { visited(accepted) } else { scheduleRefresh() }
             default: break
