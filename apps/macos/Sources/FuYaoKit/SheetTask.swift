@@ -109,7 +109,7 @@ extension TaskEngine {
                                  report: edited.report, proposedByModel: model)
         let count = review.report.changes.count
         let title = L("填写 \(count) 个单元格", count == 1 ? "Fill 1 cell" : "Fill \(count) cells")
-        seen(nil)
+        seenEnvironment()
         // A literal user instruction has no inferred values and can only create
         // a fresh file. Model proposals still need a decision bound to these bytes.
         var params = ["sha256": hash]

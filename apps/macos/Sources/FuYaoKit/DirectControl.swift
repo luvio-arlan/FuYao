@@ -35,6 +35,7 @@ struct ControlGuide {
     var readThrough = 0
     let window: Actuator.Window
     let items: [Item]
+    var sample: SceneSample?
     enum Selection { case activate, point, collectValue }
     var selection: Selection = .activate
     var start = 0
@@ -354,7 +355,6 @@ extension TaskEngine {
                             role: entry.role, appId: window.app.bundleIdentifier)
         guard var binding = Actuator.Binding(window.app, target: target, verb: "click", ref: e),
               binding.matches(index.shot, raw: entry.raw, typing: false) else { throw AX.Failure.changed }
-        seen(target)
         let title = entry.label.isEmpty ? L("所选控件", "selected control") : entry.label
         let id = propose("click", target: target, params: ["origin": "user"],
                          effect: EffectID.equals([("ui:\(window.pid)", "changed")]),
@@ -392,7 +392,10 @@ extension TaskEngine {
             throw Brain.Refusal(text: L("没找到可编号的项目。也可以说“识别窗口文字”。", "No controls to number. Try “number visible text”."))
         }
         guard selection != .collectValue || items.allSatisfy({ $0.field && $0.word == nil }) else { throw AX.Failure.refused }
-        present(ControlGuide(window: window, items: items, selection: selection))
+        let at = UInt64(Ledger.now)
+        guard let focus = LiveScene.Focus(AX.app(window.pid)), window.current() else { throw AX.Failure.changed }
+        let sample = LiveScene.capture(window.identity, focus: focus, at: at)
+        present(ControlGuide(window: window, items: items, sample: sample, selection: selection))
     }
 
     private func present(_ state: ControlGuide) {
@@ -475,11 +478,11 @@ extension TaskEngine {
         let picked = page[n - 1]
         clearNumbers()
         if let word = picked.word {
+            guard let sample = state.sample else { throw missingNumbers() }
             let target = Target(kind: "point", ref: "word-\(n)", label: word.text, appId: window.app.bundleIdentifier)
-            seen(target)
             let id = propose("click", target: target, params: ["grounding": "visual", "origin": "user"],
                              effect: EffectID.equals([("ui:\(window.pid)", "changed")]),
-                             title: L("点按识别出的「\(word.text)」", "Click detected text “\(word.text)”"), appId: target.appId)
+                             title: L("点按识别出的「\(word.text)」", "Click detected text “\(word.text)”"), appId: target.appId, source: sample)
             actuator.visual[id] = word
             _ = try await settled(id)
             return

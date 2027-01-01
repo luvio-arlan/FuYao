@@ -1,5 +1,8 @@
 //! 核心状态机。所有状态变更都经 `Core::apply`，账本事件与命令由调用方拉取。
 
+mod scene;
+
+use fuyaprotocol::{ControlPermit, SceneAnchor, SceneBinding};
 use std::collections::{BTreeMap, BTreeSet};
 
 use fuyaprotocol::{
@@ -39,12 +42,23 @@ struct Pending {
     /// v1 自动核验只接受原窗口的后续观察。强绑定走带身份的专用回读。
     #[serde(skip)]
     origin: Option<(String, String)>,
+    #[serde(skip)]
+    binding: Option<Box<SceneBinding>>,
+    #[serde(skip)]
+    permit: Option<Box<ControlPermit>>,
+    #[serde(skip)]
+    accepted_at: Option<MonoMs>,
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct TaskState {
     task_id: Option<TaskId>,
     instr_rev: InstrRev,
+    /// Zero selects legacy delivery. A control task never emits a bare dispatch.
+    #[serde(default)]
+    epoch: u64,
+    #[serde(default)]
+    last_frame: u64,
     cancelled: bool,
     #[serde(skip)]
     latest_obs: Option<Observation>,
@@ -81,6 +95,13 @@ impl TaskState {
             p.corr_id = None;
             p.timer_id = None;
             p.origin = None;
+            if self.epoch != 0 {
+                // Live platform handles and before-images do not survive a restart.
+                p.record.undo_kind = None;
+            }
+            p.binding = None;
+            p.permit = None;
+            p.accepted_at = None;
         }
     }
 }
@@ -197,7 +218,41 @@ impl Core {
     pub fn apply(&mut self, event: CoreEvent) -> Result<Vec<CoreCommand>, String> {
         self.ledger.push(event.clone());
         match event {
-            CoreEvent::StartTask { task_id, ts } => self.on_start(task_id, ts),
+            CoreEvent::StartTask { task_id, ts } => {
+                if self.state.epoch > 0 {
+                    return Err("cannot downgrade a control handle".into());
+                }
+                self.on_start(task_id, ts)
+            }
+            CoreEvent::StartControl {
+                task_id,
+                version,
+                ts,
+            } => {
+                if version != 2
+                    || task_id.is_empty()
+                    || self.state.task_id.as_deref() == Some(&task_id)
+                {
+                    return Err("unsupported or reused control session".into());
+                }
+                self.on_start(task_id, ts)?;
+                self.state.epoch = 1;
+                Ok(())
+            }
+            CoreEvent::SceneProposal {
+                task_id,
+                intent,
+                observation,
+                binding,
+                ts,
+            } => self.on_scene_proposal(&task_id, *intent, *observation, binding, ts),
+            CoreEvent::SceneEffect {
+                task_id,
+                corr_id,
+                instr_rev,
+                anchor,
+                signal,
+            } => self.on_scene_effect(&task_id, corr_id, instr_rev, &anchor, *signal),
             CoreEvent::UserInput { task_id, input } => {
                 self.on_user_input(&task_id, input.text, input.source)
             }
@@ -210,16 +265,31 @@ impl Core {
                 task_id,
                 intent,
                 ts,
-            } => self.on_proposal(&task_id, intent, ts),
+            } => self.on_proposal(&task_id, intent, ts, None),
             CoreEvent::ConfirmReply {
                 task_id,
                 action_id,
                 confirm_hash,
                 approved,
                 ts,
-            } => self.on_confirm(&task_id, &action_id, &confirm_hash, approved, ts),
+            } => self.on_confirm(&task_id, &action_id, &confirm_hash, approved, ts, None),
+            CoreEvent::ConfirmScene {
+                task_id,
+                action_id,
+                confirm_hash,
+                live,
+                observation,
+                ts,
+            } => self.on_confirm(
+                &task_id,
+                &action_id,
+                &confirm_hash,
+                true,
+                ts,
+                Some((live, observation)),
+            ),
             CoreEvent::PlatformReceipt { task_id, receipt } => self.on_receipt(&task_id, receipt),
-            CoreEvent::EffectSignal { task_id, signal } => self.on_effect(&task_id, signal),
+            CoreEvent::EffectSignal { task_id, signal } => self.on_effect(&task_id, signal, false),
             CoreEvent::PermissionChange { task_id, change } => {
                 self.guard_task(&task_id)?;
                 if change.granted {
@@ -277,6 +347,9 @@ impl Core {
         source: InputSource,
     ) -> Result<(), String> {
         self.guard_task(task_id)?;
+        if self.state.epoch != 0 {
+            self.state.epoch = self.state.epoch.saturating_add(1);
+        }
         self.state.instr_rev = self.state.instr_rev.saturating_add(1);
         // 新指令延续墓碑之上的版本：取消标记只约束旧版本意图，由 instr_rev 栅栏统一表达。
         self.state.cancelled = false;
@@ -301,33 +374,39 @@ impl Core {
     fn retract_queued(&mut self, reason: ReasonCode) -> u32 {
         let mut dropped = Vec::new();
         let mut timers = BTreeSet::new();
-        self.outbox.retain(|cmd| match cmd {
-            CoreCommand::Dispatch {
-                action_id, corr_id, ..
-            } => {
-                if let Some(p) = self.state.actions.get_mut(action_id)
-                    && p.corr_id == Some(*corr_id)
-                    && p.record.status == ActionStatus::Dispatched
-                    && !p.receipted
-                {
-                    if reason == ReasonCode::StaleObservation && !desktop_target(&p.intent) {
-                        return true;
+        self.outbox.retain(|cmd| {
+            let inner = match cmd {
+                CoreCommand::ControlDispatch { dispatch, .. } => dispatch.as_ref(),
+                _ => cmd,
+            };
+            match inner {
+                CoreCommand::Dispatch {
+                    action_id, corr_id, ..
+                } => {
+                    if let Some(p) = self.state.actions.get_mut(action_id)
+                        && p.corr_id == Some(*corr_id)
+                        && p.record.status == ActionStatus::Dispatched
+                        && !p.receipted
+                    {
+                        if reason == ReasonCode::StaleObservation && !scene::required(&p.intent) {
+                            return true;
+                        }
+                        p.record.status = ActionStatus::Aborted;
+                        p.record.reason_code = Some(reason);
+                        dropped.push(action_id.clone());
+                        p.record.dispatched_at = None;
+                        p.corr_id = None;
+                        timers.extend(p.timer_id.take());
                     }
-                    p.record.status = ActionStatus::Aborted;
-                    p.record.reason_code = Some(reason);
-                    dropped.push(action_id.clone());
-                    p.record.dispatched_at = None;
-                    p.corr_id = None;
-                    timers.extend(p.timer_id.take());
+                    false
                 }
-                false
+                CoreCommand::AskUser {
+                    kind: AskKind::Confirm,
+                    ..
+                } => reason == ReasonCode::StaleObservation,
+                CoreCommand::ScheduleTimer { timer_id, .. } => !timers.contains(timer_id),
+                _ => true,
             }
-            CoreCommand::AskUser {
-                kind: AskKind::Confirm,
-                ..
-            } => reason == ReasonCode::StaleObservation,
-            CoreCommand::ScheduleTimer { timer_id, .. } => !timers.contains(timer_id),
-            _ => true,
         });
         let count = u32::try_from(dropped.len()).unwrap_or(u32::MAX);
         for id in dropped {
@@ -338,6 +417,9 @@ impl Core {
 
     fn on_cancel(&mut self, task_id: &str, ts: MonoMs) -> Result<(), String> {
         self.guard_task(task_id)?;
+        if self.state.epoch != 0 {
+            self.state.epoch = self.state.epoch.saturating_add(1);
+        }
         self.state.instr_rev = self.state.instr_rev.saturating_add(1);
         self.state.cancelled = true;
         let mut undelivered = self.retract_queued(ReasonCode::Cancelled);
@@ -440,6 +522,7 @@ impl Core {
             .filter(|(_, p)| {
                 p.record.status == ActionStatus::Dispatched
                     && p.receipted
+                    && p.binding.is_none()
                     && p.record
                         .dispatched_at
                         .is_some_and(|at| obs.captured_at >= at)
@@ -462,12 +545,12 @@ impl Core {
         Ok(())
     }
 
-    #[allow(clippy::too_many_lines)]
     fn on_proposal(
         &mut self,
         task_id: &str,
         intent: ActionIntent,
         ts: Option<MonoMs>,
+        binding: Option<Box<SceneBinding>>,
     ) -> Result<(), String> {
         self.guard_task(task_id)?;
         if intent.task_id != task_id {
@@ -491,112 +574,65 @@ impl Core {
             undo_kind: None,
             undone_by: None,
         };
-        let decision = self.gate(&intent, risk, now);
+        let decision = self.gate(&intent, risk, now, binding.as_deref());
         record.gate_trace.push(decision.clone());
-        let payload_hash = intent.payload_hash();
+        record.reason_code = Some(decision.reason_code);
+        self.emit_decision(&decision);
         match decision.outcome {
-            GateOutcome::Deny => {
-                record.status = ActionStatus::Aborted;
-                record.reason_code = Some(decision.reason_code);
-                self.emit_decision(&decision);
-                self.state.actions.insert(
-                    intent.id.clone(),
-                    Pending {
-                        intent,
-                        record,
-                        corr_id: None,
-                        confirm_hash: None,
-                        confirmed: false,
-                        cancelled_after_dispatch: false,
-                        timer_id: None,
-                        receipted: false,
-                        origin: None,
-                    },
-                );
-            }
+            GateOutcome::Deny => record.status = ActionStatus::Aborted,
             GateOutcome::Confirm => {
                 record.status = ActionStatus::Approved;
-                record.reason_code = Some(ReasonCode::ConfirmationRequired);
-                let confirm_hash = decision.confirm_hash.clone().unwrap_or_default();
-                self.emit_decision(&decision);
                 self.emit(CoreCommand::AskUser {
                     kind: AskKind::Confirm,
                     payload: serde_json::json!({
-                        "actionId": intent.id,
-                        "verb": intent.verb,
-                        "target": intent.target,
-                        "params": intent.params,
-                        "expectedEffect": intent.expected_effect,
-                        "riskClass": decision.risk_class,
-                        "confirmHash": confirm_hash,
+                        "actionId": intent.id, "verb": intent.verb, "target": intent.target,
+                        "params": intent.params, "expectedEffect": intent.expected_effect,
+                        "riskClass": decision.risk_class, "confirmHash": decision.confirm_hash,
                         "reasons": decision.reasons,
                     }),
                 });
-                self.state.actions.insert(
-                    intent.id.clone(),
-                    Pending {
-                        intent,
-                        record,
-                        corr_id: None,
-                        confirm_hash: Some(confirm_hash),
-                        confirmed: false,
-                        cancelled_after_dispatch: false,
-                        timer_id: None,
-                        receipted: false,
-                        origin: None,
-                    },
-                );
             }
-            GateOutcome::Allow => {
-                record.status = ActionStatus::Ready;
-                self.emit_decision(&decision);
-                self.state.actions.insert(
-                    intent.id.clone(),
-                    Pending {
-                        intent: intent.clone(),
-                        record,
-                        corr_id: None,
-                        confirm_hash: None,
-                        confirmed: false,
-                        cancelled_after_dispatch: false,
-                        timer_id: None,
-                        receipted: false,
-                        origin: None,
-                    },
-                );
-                let _ = payload_hash;
-                self.dispatch(&intent.id, now);
-            }
+            GateOutcome::Allow => record.status = ActionStatus::Ready,
             GateOutcome::Rebind => {
-                record.status = ActionStatus::Proposed;
-                record.reason_code = Some(decision.reason_code);
-                self.emit_decision(&decision);
                 self.emit(CoreCommand::RequestObservation {
                     scope: Scope::Full,
                     priority: 0,
                     reason: "rebind".into(),
                 });
-                self.state.actions.insert(
-                    intent.id.clone(),
-                    Pending {
-                        intent,
-                        record,
-                        corr_id: None,
-                        confirm_hash: None,
-                        confirmed: false,
-                        cancelled_after_dispatch: false,
-                        timer_id: None,
-                        receipted: false,
-                        origin: None,
-                    },
-                );
             }
+        }
+        let id = intent.id.clone();
+        self.state.actions.insert(
+            id.clone(),
+            Pending {
+                intent,
+                record,
+                corr_id: None,
+                confirm_hash: decision.confirm_hash,
+                confirmed: false,
+                cancelled_after_dispatch: false,
+                timer_id: None,
+                receipted: false,
+                origin: None,
+                binding,
+                permit: None,
+                accepted_at: None,
+            },
+        );
+        if decision.outcome == GateOutcome::Allow {
+            self.dispatch(&id, now);
         }
         Ok(())
     }
 
     /// 统一闸门：能力 → 版本 → 绑定 → 风险与授权。不静默：每种拒绝都带原因与解决路径。
-    fn gate(&self, intent: &ActionIntent, risk: RiskClass, now: MonoMs) -> GateDecision {
+    fn gate(
+        &self,
+        intent: &ActionIntent,
+        risk: RiskClass,
+        now: MonoMs,
+        binding: Option<&SceneBinding>,
+    ) -> GateDecision {
         let mk = |outcome, code, reason: &str, resolutions| {
             decision(intent, risk, outcome, code, reason, resolutions, None)
         };
@@ -641,6 +677,17 @@ impl Core {
                 vec![Resolution::Reobserve],
             );
         };
+        if (self.state.epoch > 0
+            && (intent.instr_rev == 0 || (scene::required(intent) && binding.is_none())))
+            || binding.is_some_and(|b| !scene::can_bind(intent, b, obs, now, self.freshness_ms))
+        {
+            return mk(
+                GateOutcome::Deny,
+                ReasonCode::StaleObservation,
+                "缺少匹配的本机对象与新鲜观察",
+                vec![Resolution::Reobserve],
+            );
+        }
         if intent.basis.obs_seq > obs.seq {
             return mk(
                 GateOutcome::Rebind,
@@ -653,7 +700,7 @@ impl Core {
             return d;
         }
         if intent.verb == "undo"
-            && let Some(d) = self.check_undo(intent, risk)
+            && let Some(d) = self.check_undo(intent, risk, binding)
         {
             return d;
         }
@@ -688,7 +735,12 @@ impl Core {
     }
 
     /// 撤销也是动作：只能撤销已核验、平台给出撤销方式、且尚未撤销过的那一步。
-    fn check_undo(&self, intent: &ActionIntent, risk: RiskClass) -> Option<GateDecision> {
+    fn check_undo(
+        &self,
+        intent: &ActionIntent,
+        risk: RiskClass,
+        binding: Option<&SceneBinding>,
+    ) -> Option<GateDecision> {
         let target = intent
             .params
             .get("actionId")
@@ -710,10 +762,27 @@ impl Core {
         if p.record.status != ActionStatus::Committed || p.record.undone_by.is_some() {
             return deny(ReasonCode::TargetNotFound, "这一步没有完成或已经撤销过");
         }
+        if let Some(old) = &p.binding
+            && binding
+                .is_none_or(|b| b.source != old.source || !scene::same(&old.live, &b.live, false))
+        {
+            return deny(ReasonCode::TargetMoved, "无法核对原来的对象，不能撤销");
+        }
         if p.record.undo_kind.is_none() {
             return deny(ReasonCode::UnsupportedCapability, "这一步无法撤销");
         }
         None
+    }
+
+    fn recheck(&self, p: &Pending, now: MonoMs) -> Option<GateDecision> {
+        (p.confirmed || p.record.attempts > 0).then(|| {
+            self.gate(
+                &p.intent,
+                gate::classify(&p.intent),
+                now,
+                p.binding.as_deref(),
+            )
+        })
     }
 
     fn dispatch(&mut self, action_id: &str, now: MonoMs) {
@@ -727,8 +796,7 @@ impl Core {
             return;
         }
         // 确认与重试可能跨过换窗、改口、新观察和过期边界。
-        let check = (p.confirmed || p.record.attempts > 0)
-            .then(|| self.gate(&p.intent, gate::classify(&p.intent), now));
+        let check = self.recheck(p, now);
         let Some(p) = self.state.actions.get_mut(action_id) else {
             return;
         };
@@ -751,7 +819,7 @@ impl Core {
             p.record.reason_code = Some(ReasonCode::StaleInstruction);
             return;
         }
-        if desktop_target(&p.intent) {
+        if desktop_target(&p.intent) || p.binding.is_some() {
             p.origin = self
                 .state
                 .latest_obs
@@ -779,7 +847,7 @@ impl Core {
             app_id: None,
             point: None,
         });
-        self.emit(CoreCommand::Dispatch {
+        let dispatch = CoreCommand::Dispatch {
             action_id: action_id.to_owned(),
             verb: intent.verb.clone(),
             bound_target: bound,
@@ -787,7 +855,28 @@ impl Core {
             corr_id: corr,
             mode: DispatchMode::Background,
             expected_effect: intent.expected_effect.clone(),
-        });
+        };
+        if self.state.epoch > 0 {
+            let permit = Box::new(ControlPermit {
+                task_id: intent.task_id.clone(),
+                instr_rev: intent.instr_rev,
+                epoch: self.state.epoch,
+                action_id: action_id.to_owned(),
+                corr_id: corr,
+                payload_hash: intent.payload_hash(),
+                issued_at: now,
+                expires_at: now.saturating_add(timeout),
+                anchor: p.binding.as_ref().map(|b| b.live.clone()),
+            });
+            p.permit = Some(permit.clone());
+            p.accepted_at = None;
+            self.emit(CoreCommand::ControlDispatch {
+                permit,
+                dispatch: Box::new(dispatch),
+            });
+        } else {
+            self.emit(dispatch);
+        }
         self.emit(CoreCommand::ScheduleTimer {
             timer_id,
             fire_at: now.saturating_add(timeout),
@@ -802,6 +891,7 @@ impl Core {
         confirm_hash: &str,
         approved: bool,
         ts: MonoMs,
+        refresh: Option<(Box<SceneAnchor>, Box<Observation>)>,
     ) -> Result<(), String> {
         self.guard_task(task_id)?;
         let Some(p) = self.state.actions.get_mut(action_id) else {
@@ -844,6 +934,19 @@ impl Core {
             p.record.reason_code = Some(ReasonCode::PayloadChanged);
             return Ok(());
         }
+        if !p.refresh_approval(
+            refresh,
+            &mut self.state.latest_obs,
+            &mut self.state.last_frame,
+            ts,
+            self.freshness_ms,
+        ) {
+            p.record.status = ActionStatus::Aborted;
+            p.record.reason_code = Some(ReasonCode::ConfirmationExpired);
+            self.emit_settled(action_id);
+            self.maybe_finish(ts);
+            return Ok(());
+        }
         p.confirmed = true;
         p.record.status = ActionStatus::Ready;
         self.dispatch(action_id, ts);
@@ -866,6 +969,9 @@ impl Core {
         if p.record.status != ActionStatus::Dispatched
             || p.receipted
             || p.corr_id != Some(receipt.corr_id)
+            || p.permit.as_ref().is_some_and(|permit| {
+                receipt.ts < permit.issued_at || receipt.ts > permit.expires_at
+            })
         {
             self.state.late_events_dropped = self.state.late_events_dropped.saturating_add(1);
             return Ok(());
@@ -873,9 +979,10 @@ impl Core {
         p.receipted = true;
         p.record.undo_kind = receipt.undo_kind.clone();
         match receipt.status {
-            ReceiptStatus::Accepted => {}
+            ReceiptStatus::Accepted => p.accepted_at = Some(receipt.ts),
             ReceiptStatus::Rejected => {
-                let retryable = gate::is_idempotent(&p.intent.verb)
+                let retryable = p.binding.is_none()
+                    && gate::is_idempotent(&p.intent.verb)
                     && p.record.attempts < MAX_RETRIES
                     && !self.state.cancelled
                     && p.intent.instr_rev == self.state.instr_rev;
@@ -918,7 +1025,12 @@ impl Core {
         Ok(())
     }
 
-    fn on_effect(&mut self, task_id: &str, signal: EffectSignal) -> Result<(), String> {
+    fn on_effect(
+        &mut self,
+        task_id: &str,
+        signal: EffectSignal,
+        sampled: bool,
+    ) -> Result<(), String> {
         self.guard_task(task_id)?;
         let Some(p) = self.state.actions.get(&signal.action_id) else {
             self.state.late_events_dropped = self.state.late_events_dropped.saturating_add(1);
@@ -926,6 +1038,7 @@ impl Core {
         };
         if p.record.status != ActionStatus::Dispatched
             || !p.receipted
+            || p.binding.is_some() != sampled
             || signal.observed.as_ref().is_some_and(|o| {
                 o.seq <= p.intent.basis.obs_seq
                     || o.captured_at > signal.ts
@@ -1035,6 +1148,16 @@ impl Core {
         if let Some(id) = target
             && let Some(p) = self.state.actions.get_mut(&id)
         {
+            if let Some(expiry) = p.permit.as_ref().map(|permit| permit.expires_at)
+                && ts < expiry
+            {
+                self.emit(CoreCommand::ScheduleTimer {
+                    timer_id,
+                    fire_at: expiry,
+                    purpose: "verify_timeout".into(),
+                });
+                return Ok(());
+            }
             p.record.status = ActionStatus::NeedsReview;
             p.record.reason_code = Some(if p.cancelled_after_dispatch {
                 ReasonCode::Cancelled

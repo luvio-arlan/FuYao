@@ -71,3 +71,50 @@ struct SceneClock<Focus: Equatable> {
                      focusEpoch: s.focusEpoch, maskRev: s.maskRev, windowId: s.windowId)
     }
 }
+
+/// A short-lived handle for one retained platform object. Neither the model nor
+/// the element's textual label can create this handle.
+struct SceneAnchor: Codable, Sendable, Equatable {
+    let sample: SceneSample
+    let objectId: String
+    var json: [String: Any] { ["sample": sample.json, "objectId": objectId] }
+}
+
+struct ControlPermit: Codable, Equatable, Sendable {
+    let taskId: String
+    let instrRev, epoch: UInt64
+    let actionId: String
+    let corrId: UInt64
+    let payloadHash: String
+    let issuedAt, expiresAt: UInt64
+    let anchor: SceneAnchor?
+
+    func matches(_ d: CoreCommand.Dispatch) -> Bool {
+        guard !taskId.isEmpty, instrRev > 0, epoch > 0, !payloadHash.isEmpty,
+              !actionId.isEmpty, actionId == d.actionId, corrId > 0, corrId == d.corrId,
+              expiresAt > issuedAt else { return false }
+        let needs = ["click","type","press_key","scroll","invoke_menu","arrange_window"].contains(d.verb)
+            || ["element","point","window","selection"].contains(d.target.kind)
+        if let anchor {
+            return needs && anchor.sample.valid && anchor.sample.capturedAt <= issuedAt
+                && (1...128).contains(anchor.objectId.utf8.count)
+        }
+        return !needs
+    }
+}
+
+/// Exactly the envelope handed to the ordered core, also used by the portable
+/// end-to-end tests. The later submission time never overwrites AX read time.
+enum HostObservation {
+    static func make(seq: Int, app: String, sample: SceneSample?, values: [String:String],
+                     node: [String:Any]? = nil, now: UInt64) -> [String: Any] {
+        var elements: [[String: Any]] = values.map { k, v in
+            ["id": k, "role": String(k.prefix { $0 != ":" }), "label": "", "value": v, "enabled": true, "actions": [String](),
+             "bounds": ["x": 0, "y": 0, "w": 0, "h": 0], "depth": 0]
+        }
+        if let node { elements.append(node) }
+        return ["seq": seq, "capturedAt": sample?.capturedAt ?? now, "focusEpoch": sample?.focusEpoch ?? 0,
+                "appId": app, "windowId": sample?.windowId ?? "", "scope": sample == nil ? "full" : "window",
+                "tree": ["elements": elements, "completeness": "partial", "covers": elements.compactMap { $0["id"] as? String }] as [String:Any]]
+    }
+}

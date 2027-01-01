@@ -192,6 +192,36 @@ impl SceneSample {
     }
 }
 
+/// 仅供本机传递。object_id 是宿主持有的活对象的临时代号，不能用模型控件编号替代。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SceneAnchor {
+    pub sample: SceneSample,
+    pub object_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SceneBinding {
+    pub source: SceneAnchor,
+    pub live: SceneAnchor,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ControlPermit {
+    pub task_id: TaskId,
+    pub instr_rev: InstrRev,
+    pub epoch: u64,
+    pub action_id: String,
+    pub corr_id: CorrId,
+    pub payload_hash: String,
+    pub issued_at: MonoMs,
+    pub expires_at: MonoMs,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<SceneAnchor>,
+}
+
 // ───────────────────────────── 动作意图 ─────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -310,6 +340,35 @@ impl TargetKind {
     rename_all_fields = "camelCase"
 )]
 pub enum CoreEvent {
+    /// 严格宿主选择独立事件名。旧核心不认识时不能悄悄退回普通派发。
+    StartControl {
+        task_id: TaskId,
+        version: u32,
+        ts: MonoMs,
+    },
+    SceneProposal {
+        task_id: TaskId,
+        intent: Box<ActionIntent>,
+        observation: Box<Observation>,
+        binding: Box<SceneBinding>,
+        ts: MonoMs,
+    },
+    /// 用户允许的瞬间重新读同一对象。取消仍走 ConfirmReply(false)。
+    ConfirmScene {
+        task_id: TaskId,
+        action_id: String,
+        confirm_hash: String,
+        live: Box<SceneAnchor>,
+        observation: Box<Observation>,
+        ts: MonoMs,
+    },
+    SceneEffect {
+        task_id: TaskId,
+        corr_id: CorrId,
+        instr_rev: InstrRev,
+        anchor: Box<SceneAnchor>,
+        signal: Box<EffectSignal>,
+    },
     StartTask {
         task_id: TaskId,
         ts: MonoMs,
@@ -375,6 +434,11 @@ pub enum CoreEvent {
     rename_all_fields = "camelCase"
 )]
 pub enum CoreCommand {
+    /// 只有实现该命令的宿主才可消费内层动作。旧解码器不得将其识别成 dispatch。
+    ControlDispatch {
+        permit: Box<ControlPermit>,
+        dispatch: Box<CoreCommand>,
+    },
     RequestObservation {
         scope: Scope,
         priority: u8,

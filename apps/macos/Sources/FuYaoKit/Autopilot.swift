@@ -1066,23 +1066,23 @@ extension TaskEngine {
         case "open_app":
             guard let a = find(app: b.params["app"] ?? "") else { return no(L("这台电脑上没有叫这个名字的应用", "No app with that name was found.")) }
             opens = a.id
-            seen(nil)
+            seenEnvironment()
             id = propose("open_app", target: Target(kind: "app", label: a.name, appId: a.id), params: b.params, effect: EffectID.equals([("app:\(a.id)", "visible")]), title: L("打开\(a.name)", "Open \(a.name)"), appId: a.id, by: "model")
         case "quit_app":
             guard let a = find(app: b.params["app"] ?? "") else { return no(L("这台电脑上没有叫这个名字的应用", "No app with that name was found.")) }
             guard Actuator.running(a.id) != nil else { return Done(title: b.title, ok: true, text: L("本来就没有开着", "Already closed")) }
             guard a.id != Bundle.main.bundleIdentifier, a.id != "com.apple.finder" else { return no(L("这个应用不能由你来退出", "This app can’t be closed by FuYao.")) }
-            seen(nil)
+            seenEnvironment()
             id = propose("quit_app", target: Target(kind: "app", label: a.name, appId: a.id), params: b.params, effect: EffectID.equals([("app:\(a.id)", "absent")]), title: L("退出\(a.name)", "Quit \(a.name)"), appId: a.id, by: "model")
         case "arrange_window":
             guard let how = WindowLayout(rawValue: b.params["how"] ?? "") else { return no(L("窗口不能这样调", "That window layout isn’t supported.")) }
-            if let app = actuator.workingApp { seen(Target(kind: "app", appId: app.bundleIdentifier)) }
+            seenEnvironment()
             guard let step = arrange(how, by: "model") else { throw CancellationError() }
             id = step
         case "launch_url":
             let browser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!).flatMap { Bundle(url: $0)?.bundleIdentifier }
             opens = browser
-            seen(nil)
+            seenEnvironment()
             id = propose("launch_url", target: Target(kind: "url", ref: b.params["url"], appId: browser), params: b.params, effect: EffectID.equals([("document", "matched")]), title: b.title, appId: browser, by: "model")
             confirmItems[id] = [b.params["url"] ?? ""]
         default:
@@ -1132,7 +1132,6 @@ extension TaskEngine {
             }
             binding.form = formFence
             let goal = b.verb == "type" ? ("text:\(b.target?.ref ?? "focused")", "present") : ("ui:\(app.processIdentifier)", "changed")
-            seen(target)
             let submits = b.verb == "press_key" && ["return", "enter"].contains(b.params["key"] ?? "")
             id = propose(b.verb, target: target, params: b.params, effect: EffectID.equals([goal]), title: submits ? L("按回车提交", "Submit with Return") : b.title, appId: app.bundleIdentifier, by: "model", observed: binding)
             actuator.ends[id] = end
@@ -1160,9 +1159,8 @@ extension TaskEngine {
         guard seenWords.indices.contains(index), let window = Actuator.Window(app), let shot = seenShot, window.matches(shot) else { throw AX.Failure.changed }
         let word = seenWords[index]
         let target = Target(kind: "point", ref: "word-\(index + 1)", label: word.text, appId: app.bundleIdentifier)
-        seen(target)
         let id = propose("click", target: target, params: b.params.merging(["origin": "model"]) { a, _ in a },
-                         effect: EffectID.equals([("ui:\(window.pid)", "changed")]), title: b.title, appId: target.appId, by: "model")
+                         effect: EffectID.equals([("ui:\(window.pid)", "changed")]), title: b.title, appId: target.appId, by: "model", source: shot.sample)
         actuator.visual[id] = word
         actuator.ends[id] = end
         return try await finishClick(id, no)
@@ -1219,7 +1217,6 @@ extension TaskEngine {
             let target = Target(kind: "element", ref: "spot-\(raw)", label: label, role: h.node.role, appId: app.bundleIdentifier)
             guard var binding = Actuator.Binding(app, target: target, verb: "click", ref: h.element),
                   binding.matches(shot, raw: raw, typing: false) else { throw AX.Failure.changed }
-            seen(target)
             id = propose("click", target: target, params: params, effect: goal, title: b.title, appId: target.appId, by: "model", observed: binding)
         } else { return try await tapPicture(b, p, near, params, window, goal, end, no) }
         actuator.ends[id] = end
@@ -1228,14 +1225,14 @@ extension TaskEngine {
 
     private func tapPicture(_ b: Bound, _ p: CGPoint, _ near: WindowWords.Word?, _ params: [String: String], _ window: Actuator.Window, _ goal: String, _ end: Actuator.End?, _ no: (String) -> Done) async throws -> Done {
         guard WindowCapture.allowed else { return no(L("那里没有读得出来的控件，也没有录屏权限去核对画面", "No readable control is there, and Screen Recording is off.")) }
+        guard let shot = seenShot, window.matches(shot), let sample = shot.sample else { throw AX.Failure.changed }
         let now = seenWords.isEmpty ? try await WindowWords.read(window) : seenWords
         let note = params["note"] ?? ""
         let word = WindowWords.Word(text: near?.text ?? note, rect: CGRect(x: p.x - 9, y: p.y - 9, width: 18, height: 18), id: now.first?.id ?? seenFrame?.id ?? 0)
         let target = Target(kind: "point", ref: "spot", label: near?.text ?? note, appId: window.app.bundleIdentifier)
         var params = params
         params["grounding"] = near == nil ? "blind" : "visual"
-        seen(target)
-        let id = propose("click", target: target, params: params, effect: goal, title: b.title, appId: target.appId, by: "model")
+        let id = propose("click", target: target, params: params, effect: goal, title: b.title, appId: target.appId, by: "model", source: sample)
         actuator.visual[id] = word
         actuator.around[id] = now
         actuator.ends[id] = end
@@ -1286,7 +1283,7 @@ extension TaskEngine {
         let url = destination(file, reuse: false, beside: inputs.files.first?.url, useDefaultAttachment: false)
         let bytes = Data(content.utf8)
         let plan = FileEffects(checking: inputs.files, results: [(url, MaterialFile.hash(bytes))])
-        seen(nil)
+        seenEnvironment()
         let id = propose("save", target: Target(kind: "file", ref: url.path, label: url.lastPathComponent),
                          effect: plan.goal, title: L("写入 \(url.lastPathComponent)", "Save \(url.lastPathComponent)"), appId: nil, payload: bytes, files: plan, by: "model")
         if confirmation?.core.actionId == id || steps.last?.status == .running {

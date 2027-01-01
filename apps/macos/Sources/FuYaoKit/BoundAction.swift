@@ -6,6 +6,9 @@ extension Actuator {
     @MainActor
     struct Binding {
         let window: Window
+        let requested: Target
+        private(set) var source: SceneAnchor
+        var appKey: String { window.app.bundleIdentifier ?? "instance.\(window.identity.instance)" }
         var form: FormFence?
         let element: AXUIElement?
         let pinnedFocus: Bool
@@ -18,11 +21,15 @@ extension Actuator {
         private(set) var indexedRow = false
 
         init?(_ app: NSRunningApplication, target: Target, verb: String, ref: AXUIElement?) {
-            guard let window = Window(app) else { return nil }
+            let at = UInt64(Ledger.now)
+            guard let window = Window(app), let focus = LiveScene.Focus(AX.app(window.pid)) else { return nil }
             self.window = window
+            self.requested = target
+            source = SceneAnchor(sample: LiveScene.capture(window.identity, focus: focus, at: at),
+                                 objectId: UUID().uuidString)
             let pin = verb == "press_key" || (verb == "type" && target.kind != "element")
             pinnedFocus = pin
-            let element = pin ? AX.focused(window.pid) : ref
+            let element = pin ? focus.element : ref
             self.element = element
             guard let element else {
                 if target.kind == "element" || verb == "type" || verb == "click" && target.kind != "point" { return nil }
@@ -49,7 +56,7 @@ extension Actuator {
         /// reuse the same button or the user may update the form. Compare with
         /// the model's observation *before* classifying or asking for approval.
         mutating func matches(_ shot: Scan.Shot, raw: Int?, typing: Bool) -> Bool {
-            guard window.matches(shot) else { return false }
+            guard window.matches(shot), let sample = shot.sample, adopt(sample) else { return false }
             let index = raw ?? (pinnedFocus ? shot.elements.firstIndex(where: { $0.focused }) : nil)
             guard let index else { return !typing && raw == nil }
             guard let element, shot.refs.indices.contains(index), shot.elements.indices.contains(index),
@@ -66,6 +73,40 @@ extension Actuator {
             path = observed
             indexedRow = shot.indexedRows[index] != nil
             return true
+        }
+
+        mutating func adopt(_ sample: SceneSample) -> Bool {
+            guard sample.valid, sample.instance == window.identity.instance,
+                  sample.windowId == window.identity.localKey else { return false }
+            source = SceneAnchor(sample: sample, objectId: source.objectId)
+            return true
+        }
+
+        /// A fresh check never refreshes the model's original timestamp. If we
+        /// read a changed field back or undo it, the old value no longer applies.
+        func sample(allowValueChange: Bool = false, since start: UInt64? = nil) -> SceneAnchor? {
+            let at = start ?? UInt64(Ledger.now)
+            guard !DesktopSession.unavailable, !Task.isCancelled else { return nil }
+            let app = AX.app(window.pid)
+            guard let focus = LiveScene.Focus(app) else { LiveScene.invalidate(); return nil }
+            let proof = LiveScene.capture(window.identity, focus: focus, at: at)
+            guard allowValueChange ? sameControl() : current(),
+                  LiveScene.Focus(app) == focus, LiveScene.current(proof) else { return nil }
+            return SceneAnchor(sample: proof, objectId: source.objectId)
+        }
+
+        /// The published name can be derived from a separate caption or a
+        /// row. The binding has already rechecked its AX identity and path.
+        func node(for target: Target) -> [String:Any]? {
+            guard target.kind == "element", let ref = target.ref, let role = ControlStamp.role(of: identity) else { return nil }
+            let box = requiredFrame ?? (element.flatMap(AX.frame) ?? .zero)
+            func coordinate(_ v: CGFloat) -> Int {
+                v.isFinite ? Int(min(CGFloat(Int32.max), max(CGFloat(Int32.min), v.rounded()))) : 0
+            }
+            return ["id": ref, "role": role, "label": target.label ?? "", "enabled": true,
+                    "actions": [String](), "depth": 0,
+                    "bounds": ["x":coordinate(box.origin.x),"y":coordinate(box.origin.y),
+                               "w":coordinate(box.width),"h":coordinate(box.height)]]
         }
 
         /// A later readback may have a new value or focus. Its owner and
@@ -178,12 +219,17 @@ extension Actuator {
     static let semanticVerbs: Set<String> = ["click","type","scroll","invoke_menu","press_key"]
 
     /// Classify a key by the live field, not a model-provided description of the field.
-    func prepare(_ id: String, target: Target, verb: String, params: [String:String], observed: Binding? = nil) -> [String:String] {
-        guard Self.semanticVerbs.contains(verb), let app = workingApp else { return params }
+    func prepare(_ id: String, target: Target, verb: String, params: [String:String], observed: Binding? = nil, source: SceneSample? = nil) -> [String:String] {
+        if verb == "undo", let observed {
+            bindings[id] = observed
+            return params
+        }
+        guard Self.semanticVerbs.contains(verb) || verb == "arrange_window", let app = workingApp else { return params }
         // An element has exactly one provenance. Never resolve a stale ID
         // through a shared table after the original snapshot was discarded.
-        guard let binding = observed ?? Binding(app, target: target, verb: verb, ref: nil),
+        guard var binding = observed ?? Binding(app, target: target, verb: verb, ref: nil),
               binding.window.app == app else { return params }
+        if let source, !binding.adopt(source) { return params }
         bindings[id] = binding
         var details = params
         if verb == "press_key" { details["into"] = binding.context }

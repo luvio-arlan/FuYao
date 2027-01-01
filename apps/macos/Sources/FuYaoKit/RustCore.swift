@@ -15,13 +15,18 @@ public enum RustCoreError: Error, LocalizedError, Sendable {
 
 /// 核心命令。只解码平台要用到的字段；策略全部留在核心。
 public enum CoreCommand: Sendable {
-    public struct Dispatch: Sendable {
+    public struct Dispatch: Sendable, Decodable {
         public let actionId: String
         public let verb: String
         public let target: Target
         public let params: [String: String]
         public let corrId: UInt64
         public let expectedEffect: String
+        var permit: ControlPermit?
+        private enum CodingKeys: String, CodingKey {
+            case actionId, verb, params, corrId, expectedEffect
+            case target = "boundTarget"
+        }
     }
 
     public struct Gate: Sendable {
@@ -45,6 +50,21 @@ public enum CoreCommand: Sendable {
         public let reasonCode: String?
         public let undoable: Bool
         public let undoneBy: String?
+
+        var requiresNewTarget: Bool {
+            ["confirmation_expired", "stale_observation", "target_moved"].contains(reasonCode ?? "")
+        }
+
+        var stopNote: String {
+            if requiresNewTarget {
+                return L("窗口、焦点或内容已变化，刚才的确认已失效。请重新核对目标。",
+                         "The window, focus or contents changed. Check the target again before confirming.")
+            }
+            if reasonCode == "stale_instruction" {
+                return L("你改了主意，这一步没有执行", "Skipped after your correction")
+            }
+            return L("没有执行", "No action taken")
+        }
     }
 
     case dispatch(Dispatch)
@@ -90,6 +110,7 @@ public struct TaskReport: Codable, Sendable, Equatable {
 /// 共享核心的 Swift 持有者。只在主线程使用；不重写任何策略。
 public final class RustCore {
     private var handle: OpaquePointer?
+    private var requiresPermit = false
 
     public init() { handle = fuya_core_create() }
 
@@ -121,8 +142,11 @@ public final class RustCore {
             throw RustCoreError.rejected(reason)
         }
         let out = read { fuya_core_poll_commands(handle, $0, $1) }
-        let list = (try? JSONSerialization.jsonObject(with: out)) as? [[String: Any]] ?? []
-        return list.map(Self.decode)
+        if body["type"] as? String == "startControl" { requiresPermit = true }
+        guard let list = try JSONSerialization.jsonObject(with: out) as? [[String: Any]] else {
+            throw RustCoreError.rejected(L("核心回复格式不符，已停止操作", "Invalid core response. Action stopped."))
+        }
+        return try list.map { try Self.decode($0, requiresPermit: requiresPermit) }
     }
 
     public func snapshot() -> Data? {
@@ -141,21 +165,27 @@ public final class RustCore {
         return buf.withUnsafeBytes { Data($0.prefix(Int(n) - 1)) }
     }
 
-    private static func decode(_ o: [String: Any]) -> CoreCommand {
+    static func decode(_ o: [String: Any], requiresPermit: Bool) throws -> CoreCommand {
         let payload = o["payload"] as? [String: Any] ?? [:]
         func parse<T: Decodable>(_ v: Any?) -> T? {
-            guard let v, let d = try? JSONSerialization.data(withJSONObject: v) else { return nil }
+            guard let v, JSONSerialization.isValidJSONObject(v),
+                  let d = try? JSONSerialization.data(withJSONObject: v) else { return nil }
             return try? JSONDecoder().decode(T.self, from: d)
         }
         switch o["type"] as? String {
+        case "controlDispatch":
+            guard let inner = o["dispatch"] as? [String: Any], inner["type"] as? String == "dispatch",
+                  var d: CoreCommand.Dispatch = parse(inner), let permit: ControlPermit = parse(o["permit"]),
+                  permit.matches(d) else {
+                throw RustCoreError.rejected(L("操作许可与任务不符，已停止", "Action permit mismatch. Stopped."))
+            }
+            d.permit = permit
+            return .dispatch(d)
         case "dispatch":
-            guard let id = o["actionId"] as? String, let target: Target = parse(o["boundTarget"]) else { break }
-            return .dispatch(.init(
-                actionId: id, verb: o["verb"] as? String ?? "", target: target,
-                params: o["params"] as? [String: String] ?? [:],
-                corrId: (o["corrId"] as? NSNumber)?.uint64Value ?? 0,
-                expectedEffect: o["expectedEffect"] as? String ?? ""
-            ))
+            guard !requiresPermit, let d: CoreCommand.Dispatch = parse(o) else {
+                throw RustCoreError.rejected(L("操作许可缺失，已停止", "Missing action permit. Stopped."))
+            }
+            return .dispatch(d)
         case "cancel":
             return .cancel
         case "scheduleTimer":

@@ -121,7 +121,6 @@ extension TaskEngine {
             let target = item.target
             var binding = item.binding
             binding.form = FormFence(form, transaction, completed: i)
-            seen(target)
             let id = propose("type", target: target, params: ["text": item.value, "replace": "true"],
                              effect: EffectID.equals([("text:\(entry.raw)", "present")]),
                              title: L("填写「\(entry.label)」", "Fill \(entry.label)"), appId: target.appId,
@@ -157,7 +156,6 @@ extension TaskEngine {
             var binding = original
             binding.form = FormFence(form, transaction, completed: plan.count)
             phase = .working
-            seen(target)
             let id = propose("click", target: target, params: ["origin": "user"],
                              effect: EffectID.equals([("ui:\(window.pid)", "changed")]),
                              title: L("保存草稿", "Save draft"), appId: target.appId, observed: binding)

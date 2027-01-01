@@ -74,14 +74,15 @@ extension Actuator {
         guard let how = WindowLayout(rawValue: d.params["how"] ?? "") else { throw AX.Failure.refused }
         guard let app = workingApp, !app.isTerminated else { throw AX.Failure.noWindow }
         guard AX.may(app.bundleIdentifier) else { throw AX.Failure.notTrusted }
-        guard let w = AX.window(app.processIdentifier) else { throw AX.Failure.noWindow }
+        guard let binding = bindings[d.actionId], binding.window.app == app, binding.current() else { throw AX.Failure.changed }
+        let w = binding.window.window
         if AX.attr(w, "AXFullScreen") as Bool? == true {
             AX.set(w, "AXFullScreen" as CFString, kCFBooleanFalse)
             try await Task.sleep(for: .milliseconds(900))
         }
         guard let old = AX.frame(w), let area = WindowLayout.area(around: old) else { throw AX.Failure.noWindow }
         let goal = how.frame(from: old, in: area)
-        before[d.actionId] = .framed(w, old)
+        before[d.actionId] = .framed(binding, old)
         started.insert(d.actionId)
         // 看得见地变过去，不是一下跳过去。
         let steps = 9
@@ -89,6 +90,8 @@ extension Actuator {
             let t = Double(i) / Double(steps), k = 1 - pow(1 - t, 3)
             let r = CGRect(x: old.minX + (goal.minX - old.minX) * k, y: old.minY + (goal.minY - old.minY) * k,
                            width: old.width + (goal.width - old.width) * k, height: old.height + (goal.height - old.height) * k)
+            try Task.checkCancellation()
+            guard binding.current() else { throw AX.Failure.changed }
             guard WindowLayout.set(w, i == steps ? goal : r.integral) else {
                 if i == 1 { before[d.actionId] = nil; started.remove(d.actionId) }
                 throw AX.Failure.refused

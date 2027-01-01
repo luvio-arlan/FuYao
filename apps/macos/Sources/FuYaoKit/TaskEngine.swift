@@ -918,11 +918,19 @@ public final class TaskEngine {
         guard let c = confirmation, let taskId else { return }
         confirmation = nil
         ledger.trace("wait_end", ["action_id": c.core.actionId])
-        let same = approvalChecks[c.core.actionId]?.matches() ?? true
-        send([
-            "type": "confirmReply", "taskId": taskId, "actionId": c.core.actionId, "confirmHash": c.core.hash,
-            "approved": approve && same, "ts": UInt64(Ledger.now),
-        ])
+        let id = c.core.actionId
+        var same = approvalChecks[id]?.matches() ?? true
+        var event: [String:Any] = ["type":"confirmReply","taskId":taskId,"actionId":id,"confirmHash":c.core.hash]
+        if approve, same, let binding = actuator.bindings[id] {
+            if let live = binding.sample() {
+                event["type"] = "confirmScene"
+                event["live"] = live.json
+                event["observation"] = desktopObservation(binding,live,binding.requested)
+            } else { same = false }
+        }
+        if event["live"] == nil { event["approved"] = approve && same }
+        event["ts"] = UInt64(Ledger.now)
+        if !send(event) { stop(); return }
         if !approve || !same {
             pilot?.cancel()
             phase = .idle
@@ -930,6 +938,10 @@ public final class TaskEngine {
             answer = nil
         }
         if approve && !same {
+            edit(id) { step in
+                step.status = .failed
+                step.note = L("界面已变化，确认失效。没有执行。", "The window changed. Approval expired. No action taken.")
+            }
             notice = Notice(kind: .attention, text: L("界面变了，刚才的确认不算数了。看一眼，再说一次。", "The window or its contents changed. Check the target and try again."))
             return
         }
@@ -977,10 +989,20 @@ public final class TaskEngine {
         case .text, .quit, .framed: effect = EffectID.equals([("back:\(step.id)", "yes")])
         case nil: return nil
         }
-        // 目标是控件时，核心要先看见它还在。
-        seen(d.target)
-        return propose("undo", target: d.target, params: ["actionId": step.id], effect: effect,
-                       title: L("撤销「\(step.title)」", "Undo \(step.title)"), appId: step.appId, files: files)
+        var target = d.target
+        let bound: Actuator.Binding?
+        switch actuator.before[step.id] {
+        case .text(let original):
+            guard actuator.canRestoreField(step.id) else { return nil }
+            bound = original
+            if target.kind != "element" {
+                target = Target(kind:"element", ref:"undo-" + step.id, role:ControlStamp.role(of:original.identity), appId:original.appKey)
+            }
+        case .framed(let original, _): bound = original
+        default: bound = nil; seenEnvironment()
+        }
+        return propose("undo", target: target, params: ["actionId": step.id], effect: effect,
+                       title: L("撤销「\(step.title)」", "Undo \(step.title)"), appId: step.appId, files: files, observed: bound)
     }
 
     // MARK: 把读懂的指令变成意图
@@ -1198,7 +1220,7 @@ public final class TaskEngine {
             return nil
         }
         guard AX.may(app.bundleIdentifier) else { barred(app, L("「\(how.title)」", "“\(how.title)”")); return nil }
-        return propose("arrange_window", target: Target(kind: "app", appId: app.bundleIdentifier), params: ["how": how.rawValue],
+        return propose("arrange_window", target: Target(kind: "window", appId: app.bundleIdentifier), params: ["how": how.rawValue],
                        effect: EffectID.equals([("back:window", "yes")]), title: how.title, appId: app.bundleIdentifier, by: by)
     }
 
@@ -1276,7 +1298,7 @@ public final class TaskEngine {
             taskId = id
             ledger.begin(id)
             obsSeq = 0
-            send(["type": "startTask", "taskId": id, "ts": UInt64(Ledger.now)])
+            send(["type": "startControl", "taskId": id, "version": 2, "ts": UInt64(Ledger.now)])
         }
         checkingStop = nil
         goalVerified = nil
@@ -1301,34 +1323,33 @@ public final class TaskEngine {
         }
     }
 
-    /// 动手前告诉核心眼前有什么：目标控件的名字、角色、能不能用，都以刚读到的为准。
-    func seen(_ t: Target?, enabled: Bool = true) {
+    /// Non-desktop operations have no AX object. Do not invent a window or a
+    /// focused control for a file, URL or application launch.
+    func seenEnvironment() {
         guard let taskId, !acting else { return }
         obsSeq += 1
         worldSeq = obsSeq
-        var o = observation([:], app: actuator.workingApp?.bundleIdentifier ?? "unknown")
-        if let t, t.kind == "element", let id = t.ref {
-            o["tree"] = ["elements": [["id": id, "role": t.role ?? "", "label": t.label ?? "", "value": "", "enabled": enabled, "actions": [String](),
-                                       "bounds": ["x": 0, "y": 0, "w": 0, "h": 0], "depth": 0] as [String: Any]], "completeness": "partial", "covers": [id]] as [String: Any]
-        }
-        send(["type": "observation", "taskId": taskId, "observation": o])
+        send(["type":"observation", "taskId":taskId,
+              "observation": observation([:], app: actuator.workingApp?.bundleIdentifier ?? "unknown")])
     }
 
-    func observation(_ values: [String: String], app: String = "platform") -> [String: Any] {
-        let elements: [[String: Any]] = values.map { k, v in
-            ["id": k, "role": String(k.prefix { $0 != ":" }), "label": "", "value": v, "enabled": true, "actions": [String](),
-             "bounds": ["x": 0, "y": 0, "w": 0, "h": 0], "depth": 0]
-        }
-        return ["seq": obsSeq, "capturedAt": UInt64(Ledger.now), "focusEpoch": 1, "appId": app, "windowId": "", "scope": "window",
-                "tree": ["elements": elements, "completeness": "partial", "covers": Array(values.keys)]]
+    func observation(_ values: [String: String], app: String = "platform", sample: SceneSample? = nil,
+                     node: [String:Any]? = nil) -> [String: Any] {
+        HostObservation.make(seq: obsSeq, app: app, sample: sample, values: values, node: node, now: UInt64(Ledger.now))
+    }
+
+    private func desktopObservation(_ binding: Actuator.Binding, _ live: SceneAnchor, _ target: Target) -> [String:Any] {
+        obsSeq += 1
+        worldSeq = obsSeq
+        return observation([:], app: binding.appKey, sample: live.sample, node: binding.node(for: target))
     }
 
     @discardableResult
-    func propose(_ verb: String, target: Target, params: [String: String] = [:], effect: String, title: String, appId: String?, payload: Data? = nil, files: FileEffects? = nil, by: String = "fastpath", observed: Actuator.Binding? = nil) -> String {
+    func propose(_ verb: String, target: Target, params: [String: String] = [:], effect: String, title: String, appId: String?, payload: Data? = nil, files: FileEffects? = nil, by: String = "fastpath", observed: Actuator.Binding? = nil, source: SceneSample? = nil) -> String {
         nextId += 1
         let id = String(format: "a%04d", nextId)
         steps.append(Step(id: id, turn: turn, verb: verb, title: title, appId: appId))
-        let params = actuator.prepare(id, target: target, verb: verb, params: params, observed: observed)
+        let params = actuator.prepare(id, target: target, verb: verb, params: params, observed: observed, source: source)
         actuator.fileEffects[id] = files
         if let payload { actuator.payloads[id] = payload; actuator.originals[id] = "absent" }
         ledger.log("intent_emitted", ["action_id": id, "provider": by])
@@ -1337,10 +1358,36 @@ public final class TaskEngine {
         t["label"] = target.label
         t["role"] = target.role
         t["appId"] = target.appId
-        send(["type": "proposal", "taskId": taskId ?? "", "ts": UInt64(Ledger.now), "intent": [
+        func failed(_ note: String, changed: Bool = false) {
+            edit(id) { step in
+                step.status = .failed
+                step.note = note
+                if changed { step.slipped = .changed }
+            }
+            actuator.releaseChecks(id, committed: false)
+            ledger.trace("scene_compared", ["action_id":id, "outcome":"mismatch"])
+        }
+        var event: [String:Any] = ["type":"proposal", "taskId":taskId ?? ""]
+        if Actuator.semanticVerbs.contains(verb) || ["element","point","window","selection"].contains(target.kind) {
+            guard let binding = actuator.bindings[id],
+                  target.appId == nil || target.appId == binding.appKey,
+                  let live = binding.sample(allowValueChange: verb == "undo") else {
+                failed(L("原来的对象已变化，请重新查看。", "The original target changed. Check again."), changed: true)
+                return id
+            }
+            t["appId"] = binding.appKey
+            event["type"] = "sceneProposal"
+            event["observation"] = desktopObservation(binding,live,target)
+            event["binding"] = ["source":binding.source.json, "live":live.json]
+            ledger.trace("scene_compared", ["action_id":id, "outcome":"matched",
+                                           "ms":max(0, Ledger.now - Double(binding.source.sample.capturedAt))])
+        }
+        event["intent"] = [
             "id": id, "taskId": taskId ?? "", "instrRev": rev, "verb": verb, "target": t, "params": params,
             "expectedEffect": effect, "basis": ["obsSeq": worldSeq, "instrRev": rev],
-        ] as [String: Any]])
+        ] as [String: Any]
+        event["ts"] = UInt64(Ledger.now)
+        if !send(event) { failed(L("这一步没有通过本机检查。", "Local checks failed for this step.")) }
         return id
     }
 
@@ -1349,7 +1396,8 @@ public final class TaskEngine {
         send(["type": "claim", "taskId": taskId, "instrRev": rev, "ts": UInt64(Ledger.now)])
     }
 
-    func send(_ event: [String: Any], submittedAt: Double? = nil) {
+    @discardableResult
+    func send(_ event: [String: Any], submittedAt: Double? = nil) -> Bool {
         do {
             for c in try core.submit(event) {
                 if let submittedAt, case .revision(let id) = c {
@@ -1358,8 +1406,10 @@ public final class TaskEngine {
                 handle(c)
             }
             persist()
+            return true
         } catch {
             notice = Notice(kind: .attention, text: L("这一步没有通过检查：\(error.localizedDescription)", "Couldn’t run this step. \(error.localizedDescription)"))
+            return false
         }
     }
 
@@ -1474,8 +1524,8 @@ public final class TaskEngine {
                 step.status = .review
                 if !step.blockedClick { step.note = Self.review(d) }
             case "aborted":
-                step.status = .stopped
-                step.note = s.reasonCode == "stale_instruction" ? L("你改了主意，这一步没有执行", "Skipped after your correction") : L("没有执行", "No action taken")
+                step.status = s.requiresNewTarget ? .failed : .stopped
+                step.note = s.stopNote
             default:
                 step.status = skipped.contains(s.actionId) ? .stopped : .failed
                 if step.note.isEmpty { step.note = L("检查没有通过", "Couldn’t verify the result") }
@@ -1551,7 +1601,14 @@ public final class TaskEngine {
         guard let taskId else { return }
         var receipt: [String: Any] = ["corrId": d.corrId, "actionId": d.actionId]
         do {
-            guard epoch == stops, !Task.isCancelled else { throw CancellationError() }
+            guard epoch == stops, !Task.isCancelled,
+                  let permit = d.permit, permit.matches(d), permit.taskId == taskId, permit.instrRev == rev,
+                  UInt64(Ledger.now) < permit.expiresAt else { throw CancellationError() }
+            if let anchor = permit.anchor {
+                guard let binding = actuator.bindings[d.actionId], binding.source.objectId == anchor.objectId,
+                      binding.window.identity.instance == anchor.sample.instance,
+                      binding.window.identity.localKey == anchor.sample.windowId else { throw AX.Failure.changed }
+            }
             defer { actuator.giveBack() }
             let out = try await ledger.withDeliveryTrace(d.actionId) {
                 try await actuator.perform(d, approval: approvalChecks[d.actionId])
@@ -1588,17 +1645,41 @@ public final class TaskEngine {
         let goal = EffectID.pairs(in: d.expectedEffect)
         let instant = d.verb == "read" || d.verb == "save"
         while task == taskId, steps.first(where: { $0.id == d.actionId })?.status == .running {
+            let began = UInt64(Ledger.now)
             ledger.trace("readback_begin", ["action_id": d.actionId])
             let seen = await actuator.evidence(for: d)
             ledger.trace("readback_end", ["action_id": d.actionId])
-            guard task == taskId, steps.first(where: { $0.id == d.actionId })?.status == .running else { return }
+            guard task == taskId, dispatches[d.actionId]?.corrId == d.corrId,
+                  steps.first(where: { $0.id == d.actionId })?.status == .running else { return }
             if instant || (!goal.isEmpty && goal.allSatisfy { seen[$0.0] == $0.1 }) {
+                var event: [String:Any] = ["type":"effectSignal","taskId":task]
+                var sample: SceneSample?
+                var app = "platform"
+                if let permit = d.permit, let anchor = permit.anchor {
+                    guard let binding = actuator.bindings[d.actionId],
+                          let proof = binding.sample(allowValueChange: true, since: began),
+                          proof.objectId == anchor.objectId else {
+                        ledger.trace("scene_compared", ["action_id":d.actionId, "outcome":"mismatch"])
+                        // The effect may exist in an inaccessible or different window.
+                        // Leave the existing review deadline in force and never retry a write.
+                        return
+                    }
+                    event["type"] = "sceneEffect"
+                    event["anchor"] = proof.json
+                    event["instrRev"] = permit.instrRev
+                    event["corrId"] = d.corrId
+                    sample = proof.sample
+                    app = binding.appKey
+                }
                 obsSeq += 1
                 ledger.log("perception_event", ["source": "readback"])
                 ledger.log("context_ingested", ["obs_seq": obsSeq])
-                send(["type": "effectSignal", "taskId": task, "signal": [
-                    "actionId": d.actionId, "kind": "value_readback", "observed": observation(seen), "violated": false, "ts": UInt64(Ledger.now),
-                ] as [String: Any]])
+                let observed = observation(seen, app: app, sample: sample)
+                event["signal"] = [
+                    "actionId": d.actionId, "kind": "value_readback", "observed": observed,
+                    "violated": false, "ts": UInt64(Ledger.now),
+                ] as [String: Any]
+                send(event)
                 return
             }
             try? await Task.sleep(for: .milliseconds(20))

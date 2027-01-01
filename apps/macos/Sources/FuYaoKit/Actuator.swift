@@ -19,7 +19,7 @@ public final class Actuator {
         case replaced(URL, Data)
         case trashed([(URL, URL)])
         case text(Binding)
-        case framed(AXUIElement, CGRect)
+        case framed(Binding, CGRect)
     }
 
     var before: [String: Before] = [:]
@@ -244,8 +244,9 @@ public final class Actuator {
                 try FileManager.default.moveItem(at: to, to: from)
                 started.insert(d.actionId)
             }
-        case .framed(let w, let old):
-            guard WindowLayout.set(w, old) else { throw AX.Failure.refused }
+        case .framed(let binding, let old):
+            let w = binding.window.window
+            guard binding.current(), WindowLayout.set(w, old) else { throw AX.Failure.refused }
             back[d.actionId] = { AX.frame(w).map { abs($0.width - old.width) < 24 && abs($0.minX - old.minX) < 24 } ?? false }
         case .text(let edit):
             guard canRestoreField(step), let e = edit.element, let old = edit.initialValue else { throw AX.Failure.changed }
@@ -268,7 +269,7 @@ public final class Actuator {
         guard let app = workingApp, !app.isTerminated else { throw AX.Failure.noWindow }
         guard AX.may(app.bundleIdentifier) else { throw AX.Failure.notTrusted }
         guard let binding = bindings[d.actionId], binding.current(), binding.window.pid == app.processIdentifier,
-              d.target.appId == nil || d.target.appId == app.bundleIdentifier else { throw AX.Failure.changed }
+              d.target.appId == nil || d.target.appId == binding.appKey else { throw AX.Failure.changed }
         let window = binding.window
         let pid = window.pid
         let into = d.target.kind == "element" ? binding.element : nil
