@@ -17,6 +17,17 @@ final class AudioTapTests: XCTestCase {
         return buffer
     }
 
+    // Cross executors with only the Sendable tap and a sample rate. The
+    // background worker owns its format and every buffer passed into the tap.
+    @concurrent nonisolated private static func feedFromWorker(_ callback: Dictation.Tap, rate: Double) async throws {
+        XCTAssertFalse(Thread.isMainThread)
+        let native = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1))
+        let samples = try tone(native)
+        for i in 0..<4 {
+            callback(samples, AVAudioTime(sampleTime: Int64(i * 4800), atRate: rate))
+        }
+    }
+
     func testBackgroundAudioCallbackResamplesAndStopsAtFirstDroppedPacket() async throws {
         let native = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: Self.rate, channels: 1))
         let target = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true))
@@ -27,13 +38,7 @@ final class AudioTapTests: XCTestCase {
             events.withLock { $0.append(event) }
         }
         // In Swift 6 even a tiny tap that inherits MainActor will trap here.
-        try await Task.detached {
-            XCTAssertFalse(Thread.isMainThread)
-            let samples = try Self.tone(native)
-            for i in 0..<4 {
-                callback(samples, AVAudioTime(sampleTime: Int64(i * 4800), atRate: native.sampleRate))
-            }
-        }.value
+        try await Self.feedFromWorker(callback, rate: Self.rate)
         feed.finish()
         let observed = events.withLock { $0 }
         XCTAssertEqual(observed.count, 2)
