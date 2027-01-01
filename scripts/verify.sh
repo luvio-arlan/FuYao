@@ -33,6 +33,7 @@ bench() {
   python3 scripts/test_compare_wait.py
   python3 scripts/test_compare_plans.py
   python3 scripts/test_compare_motion.py
+  python3 scripts/test_compare_refresh.py
   python3 scripts/third_party.py
   python3 fixtures/bench.py selftest
 }

@@ -24,6 +24,26 @@ MARGIN = 0.5
 
 
 @dataclass(frozen=True)
+class Arc:
+    """Two constant-acceleration legs. Only the sensor and grader can see them."""
+    p: float
+    v: float
+    middle: float
+    middle_v: float
+    final_v: float
+    duration: float
+
+    def position(self, elapsed):
+        if not 0 <= elapsed <= self.duration:
+            raise ValueError("observation beyond the simulation")
+        half = self.duration / 2
+        if elapsed <= half:
+            return self.p + elapsed * (self.v + 0.5 * elapsed * (self.middle_v-self.v) / half)
+        t = elapsed - half
+        return self.middle + t * (self.middle_v + 0.5 * t * (self.final_v-self.middle_v) / half)
+
+
+@dataclass(frozen=True)
 class Trial:
     group: str
     history: list
@@ -36,6 +56,7 @@ class Trial:
     height: float
     grid: float
     truth: tuple
+    arc: tuple = ()
 
     def payload(self, index):
         return dict(id=index, history=self.history, speed=self.speed, acceleration=self.acceleration,
@@ -69,9 +90,12 @@ def generate(rng):
     def axis(k, group):
         p, v = initial[k]
         measured = [p + noise[k][0]]
+        knots = []
         for j, dt in enumerate([*steps, actual]):
             # Two independently integrated substeps per sensor interval.
             for half in range(2):
+                if j == 31:
+                    knots.extend((p, v))
                 if group == "glide":
                     a = 0
                 elif group == "curve":
@@ -87,15 +111,15 @@ def generate(rng):
                 v = next_v
             if j < 31:
                 measured.append(p + noise[k][j + 1])
-        return measured, p, v
+        return measured, p, v, Arc(*knots, v, actual)
 
     trials = []
     for group in REGULAR:
-        x, tx, vx = axis(0, group)
-        y, ty, vy = axis(1, group)
+        x, tx, vx, ax = axis(0, group)
+        y, ty, vy, ay = axis(1, group)
         history = [list(row) for row in zip(at, x, y)]
         trials.append(Trial(group, history, speed, acceleration, error, early, late, width,
-                            height, grid, (tx, ty)))
+                            height, grid, (tx, ty), (ax, ay)))
         if group == "glide":
             late_truth = (tx + vx*0.045, ty + vy*0.045)
     glide = trials[0]
