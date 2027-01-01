@@ -1,8 +1,8 @@
 # 研发进度与接手点
 
-**更新于 2027-01-01 · 当前 T01 仍未通过 · 下一步是在 Swift 回归测试中复现空报。**
+**更新于 2027-01-01 · T01 已接入，待 Mac 验收 · 云端下一步为 T02。**
 
-本轮完成诊断、方案、测试工具和可追溯基线。测试工具和数据在 `08b2d5d`。生产控制逻辑仍是 `0630dbb` 的行为。首个里程碑是草稿任务从请求到终态全程可信。用户改口时保留已做对的部分，接管后不追点，禁止提交时没有提交。暂未做同机竞品对测或真人试用。
+基线工具和数据在 `08b2d5d`。以下按任务记录后续变动。首个里程碑是草稿任务从请求到终态全程可信。用户改口时保留已做对的部分，接管后不追点，禁止提交时没有提交。暂未做同机竞品对测或真人试用。
 
 [主报告](FUYAO.md) · [工程手册](ENGINEERING.md) · [接手约定](../AGENTS.md)
 
@@ -32,10 +32,12 @@ python3 -B scripts/summarize_loop.py "$out/loop.jsonl" --repeat "$n" --strict
 
 给开发版下达“在留言板里以北岸为题存一份草稿”。本机模拟模型直接返回 `finish(done)`。五次都没有派发或核验，练习窗口没有草稿，助手仍显示“已存好北岸草稿”。这是故障注入，不能推算真实发生率。[截图](evidence/05-false-finish.png) · [原始对照](evidence/loop-strict.jsonl) · [独立判定](../apps/macos/Sources/FuYaoKit/Rehearsal.swift#L73)
 
-1. 从 [AutopilotTests.swift](../apps/macos/Tests/FuYaoKitTests/AutopilotTests.swift#L379) 的 `FakeModel` 和 `rehearse` 入手。分别给出无工具的自然语言、直接 finish、仅完成不相关动作、先失败再做另一件事的成功回复。补上用户改口、当前值本来就正确、正常问答和只读引导对照。
-2. 追 [无工具分支](../apps/macos/Sources/FuYaoKit/Autopilot.swift#L298)、[close](../apps/macos/Sources/FuYaoKit/Autopilot.swift#L451)、[recover](../apps/macos/Sources/FuYaoKit/Autopilot.swift#L815)。当前只降级已知失败，空列表也可能通过。追 [TaskEngine](../apps/macos/Sources/FuYaoKit/TaskEngine.swift) 的报告和 [Rust 核验](../Core/crates/core/src/verify.rs) 的证据范围。不要只判断动作数大于零。
-3. 先对草稿、字段、URL 明确完成条件。按当前指令版本、对象和实际回读逐项核实。只有部分成立时说明哪项已做，未核实时不得保留模型的成功原话。纯问答、只读指导和新鲜证据已满足的目标可以零动作完成。测试夹具的裁判不得用作生产判断。
-4. 覆盖面板、语音、历史与报告，防止只改状态枚举仍播报成功。若旧测试模拟空完成，按真实意图补齐证据，并检查其原有保护仍成立。
+### 2027-01-01 · T01 云端实验 · 起点 `34419cb`
+
+- 上述严格汇总退出 1，45 条记录完整。另在 Linux x86_64 用 Swift 6.2.3 单独抽出旧 `close` 和 `recover`，替代桌面与播音依赖。无工具和直接 finish 两次走同一空列表分支，加上无关成功、失败后无关成功，共 0/4 拦截。它们是收尾函数输入，不是四次桌面实测。
+- [目标解析](../Core/crates/fastpath/src/control/completion.rs) 从用户原话提取条件。[对象绑定](../apps/macos/Sources/FuYaoKit/CompletionBinding.swift) 和[判定](../apps/macos/Sources/FuYaoKit/CompletionGoal.swift) 在收尾时重读标题及保存回执、字段值或目标网址。未核对前暂存结论，核对后面板、朗读、历史、报告共用本机判定。删除无关成功清空失败的逻辑。空报、证据不足和旧修订不学习、不自动重放。实测还发现 URL 快路会把资源路径和查询值转为小写，已补例修正。
+- `bash scripts/cloud.sh test` 通过 Rust 270 项（含 test-support）、Python 37 项、路由 56 例、3 XLSX 与 1 DOCX 回读、品牌及计分自检。`./scripts/build_rust.sh release` 成功，首次构建 51 秒。`./scripts/test_portable_swift.sh` 链接实际 Rust 库，Swift 6.4.4 通过 7/7，测试用时 22 ms。包含新旧标题、空报告、错误值、零操作已满足、无关成功、部分完成和停止代次。该耗时不含模型、桌面或构建。
+- `swiftc -frontend -parse -swift-version 6` 已检查 FuYaoKit 和测试源码。Linux 上 `swift test --filter AutopilotTests` 在 KeyLink 的 @objc 编译处停止，未运行。下一步在 Mac 跑下方命令及上方九条件。重点复查 AX 状态栏身份、语音、模型原文不进入下一轮和改口。外部应用没有可信草稿回执时保持待核实。尚未覆盖所有自然语言、所有副作用。若适配不可靠，撤下相应回读并保持待核实，禁止回退到模型自行报成功。
 
 ```sh
 ./scripts/build_rust.sh release
@@ -49,7 +51,7 @@ python3 -B scripts/summarize_loop.py "$out/loop.jsonl" --repeat "$n" --strict
 
 | 顺序 | 状态 | 交付决策 |
 | --- | --- | --- |
-| T01 | 当前，已复现 | 独立回读决定完成。保留零动作的合法场景 |
+| T01 | 已实现首批判据，待 Mac 实测 | 独立回读决定完成。保留零动作的合法场景 |
 | T02 | 待做 | 能按动作和指令修订重放取消、改口、超时。拆开模型等待与宿主等待 |
 | T03–T04 | 待做 | 中文约束、字段来源与草稿保存，验证原生和 WebKit 表单 |
 | T05–T06 | 待做 | 统一对象身份、采样时刻与撤销。检查重排、长按、失焦、接管和重启 |
@@ -57,7 +59,7 @@ python3 -B scripts/summarize_loop.py "$out/loop.jsonl" --repeat "$n" --strict
 | T09–T10 | 待做 | 真实应用、视觉、语音、模型对照。公布各应用支持及降级范围 |
 | T11–T12 | 待做 | 复用、真人试用、对手配对实测、分发与恢复演练。按主报告第 9 节决定可否扩大 |
 
-## 本轮检查记录
+## 历史基线检查记录
 
 2027-01-01，Apple M5，macOS 27.3.1。按工程手册配置本机模型组件和权重，运行以下命令。旧版面板检查默认把语音字幕放在顶栏，现分别覆盖居中与顶栏两种设置。
 

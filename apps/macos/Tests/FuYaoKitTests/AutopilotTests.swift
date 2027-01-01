@@ -396,6 +396,80 @@ final class AutopilotTests: XCTestCase {
         return (e, r, m)
     }
 
+    func testDraftClaimCannotReplaceReadbackOrLeakIntoTheNextTurn() async throws {
+        let lie = "已存好北岸草稿。"
+        for completion in [FakeModel.say(lie), FakeModel.call("finish", ["outcome":"done", "summary":lie])] {
+            let (e, board, model) = try await rehearse([completion, FakeModel.say("请检查保存状态。")], "在留言板里以北岸为题存一份草稿")
+            await settle(e)
+            XCTAssertFalse(board.hasDraft("北岸"))
+            XCTAssertEqual(board.sent, 0)
+            XCTAssertTrue(e.steps.isEmpty)
+            XCTAssertEqual(e.answer?.outcome, .failed)
+            XCTAssertFalse(try XCTUnwrap(e.answer).text.contains(lie))
+            XCTAssertEqual(e.remark?.loud, true)
+            XCTAssertEqual(e.report?.goalVerified, false)
+            XCTAssertTrue(e.habits.isEmpty)
+            e.submit("刚才的任务做到哪里了")
+            await settle(e)
+            XCTAssertEqual(model.requests.count, 2)
+            XCTAssertFalse(sent(model, 1).contains(lie))
+            board.close()
+        }
+    }
+
+    func testUnrelatedSuccessDoesNotRecoverTheSave() async throws {
+        let unrelated = act([["do":"type", "target":"e1", "text":"南岸", "replace":true]])
+        for turns in [[unrelated, bye], [act([["do":"open_app", "app":"missing app 421"]]), unrelated, bye]] {
+            let (e, board, _) = try await rehearse(turns, "在留言板里以北岸为题存一份草稿")
+            await settle(e)
+            XCTAssertEqual(e.current.last?.status, .verified)
+            XCTAssertFalse(board.hasDraft("北岸"))
+            XCTAssertEqual(board.sent, 0)
+            XCTAssertNotEqual(e.answer?.outcome, .done)
+            XCTAssertFalse(try XCTUnwrap(e.answer).text.contains("做完了"))
+            XCTAssertTrue(e.habits.isEmpty)
+            board.close()
+        }
+    }
+
+    func testTitleAloneIsPartialAndAnExistingDraftNeedsNoReplay() async throws {
+        let write = act([["do":"type", "target":"e1", "text":"北岸", "replace":true]])
+        let save = act([["do":"click", "target":"e5"]])
+        let text = "在留言板里以北岸为题存一份草稿"
+        let (e, board, model) = try await rehearse([write, bye, save, bye, bye], text)
+        await settle(e)
+        XCTAssertFalse(board.hasDraft("北岸"))
+        XCTAssertEqual(e.answer?.outcome, .partial)
+        XCTAssertEqual(e.answer?.unverified, 1)
+        e.submit(text)
+        await settle(e)
+        XCTAssertTrue(board.hasDraft("北岸"))
+        XCTAssertEqual(e.answer?.outcome, .done)
+        XCTAssertEqual(e.report?.goalVerified, true)
+        e.submit(text)
+        await settle(e)
+        XCTAssertTrue(e.current.isEmpty)
+        XCTAssertEqual(e.answer?.outcome, .done)
+        XCTAssertEqual(model.requests.count, 5)
+        XCTAssertEqual(board.sent, 0)
+    }
+
+    func testNewDraftTitleCannotUseThePreviousReceipt() async throws {
+        let (e, board, _) = try await rehearse([act([["do":"type","target":"e1","text":"北岸"],
+                                                     ["do":"click","target":"e5"]]), bye, bye],
+                                              "在留言板里以北岸为题存一份草稿")
+        await settle(e)
+        XCTAssertTrue(board.hasDraft("北岸"))
+        XCTAssertEqual(e.answer?.outcome, .done)
+        e.submit("在留言板里以南岸为题存一份草稿")
+        await settle(e)
+        XCTAssertTrue(board.hasDraft("北岸"))
+        XCTAssertFalse(board.hasDraft("南岸"))
+        XCTAssertNotEqual(e.answer?.outcome, .done)
+        XCTAssertEqual(e.report?.goalVerified, false)
+        XCTAssertEqual(board.sent, 0)
+    }
+
     func testInventedFieldFactIsReplacedLocallyAndNeverReturnedToProvider() async throws {
         let (e, r, m) = try await rehearse([
             act([["do":"type","target":"e1","text":"12345"],["do":"click","target":"e6"]]),bye
@@ -795,6 +869,34 @@ final class AutopilotTests: XCTestCase {
         XCTAssertEqual(Voice.line("**好了**，已经退出微信。"), "好了，已经退出微信。")
         XCTAssertNil(Voice.line(String(repeating: "长", count: 121)))
         XCTAssertNil(Voice.line("  \n"))
+    }
+
+    func testAnsweringAModelQuestionDoesNotDropTheGoal() async throws {
+        let m = await FakeModel([FakeModel.call("ask", ["question":"Which account?", "options":["Personal","Work"]]),
+                                 FakeModel.say("SAVED_WITHOUT_PROOF")])
+        let e = engine(m)
+        e.begin("Save a draft titled March", source: "keyboard")
+        await e.drive("Save a draft titled March")
+        XCTAssertNotNil(e.question)
+        e.answerOption(1)
+        await settle(e)
+        XCTAssertEqual(m.requests.count, 2)
+        XCTAssertEqual(e.answer?.outcome, .failed)
+        XCTAssertFalse(try XCTUnwrap(e.answer).text.contains("SAVED_WITHOUT_PROOF"))
+        XCTAssertEqual(e.report?.goalVerified, false)
+    }
+
+    func testReadOnlyExplanationsDoNotRequireAnEdit() async {
+        let explanation = "Use Save Draft to keep a copy."
+        let m = await FakeModel([FakeModel.say(explanation)])
+        let e = engine(m)
+        e.selectMode(.guide)
+        e.submit("How do I save a draft?")
+        await settle(e)
+        XCTAssertEqual(e.answer?.text, explanation)
+        XCTAssertEqual(e.answer?.outcome, .done)
+        XCTAssertTrue(e.current.isEmpty)
+        XCTAssertNil(e.report?.goalVerified)
     }
 
     func testFailedToolBeatsAConfidentButFalseSummary() async {

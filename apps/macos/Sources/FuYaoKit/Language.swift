@@ -1,5 +1,5 @@
 import Foundation
-import os
+import Synchronization
 
 public enum AppLanguage: String, CaseIterable, Sendable {
     case system, chinese, english
@@ -21,7 +21,7 @@ public enum AppLanguage: String, CaseIterable, Sendable {
         }
     }
     // Error descriptions and speech callbacks can run outside the main actor.
-    private static let active = OSAllocatedUnfairLock(initialState: AppLanguage.system.english)
+    private static let active = Mutex(AppLanguage.system.english)
     public static var usesEnglish: Bool { active.withLock { $0 } }
     static func apply(_ language: Self) { active.withLock { $0 = language.english } }
 }

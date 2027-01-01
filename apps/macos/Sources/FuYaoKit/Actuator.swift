@@ -593,7 +593,10 @@ public final class Actuator {
         if let plan = fileEffects[d.actionId] { return await plan.observe() }
         var out: [String: String] = [:]
         for id in EffectID.all(in: d.expectedEffect) {
-            if id.hasPrefix("app:") {
+            if id == "document", d.verb == "launch_url" {
+                if let expected = d.target.ref, let actual = Self.browserDocument(d.target.appId),
+                   CompletionGoal.matchesURL(expected, actual) { out[id] = "matched" }
+            } else if id.hasPrefix("app:") {
                 out[id] = Self.state(ofApp: String(id.dropFirst(4)))
             } else if id.hasPrefix("ui:"), let pid = pid_t(id.dropFirst(3)) {
                 if let binding = bindings[d.actionId], binding.indexedRow, d.verb == "click", Self.plain(d) {

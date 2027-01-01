@@ -8,6 +8,7 @@ public enum Interaction: String, Sendable, Codable {
     public var canDriveDesktop: Bool { self == .auto || self == .form }
 }
 
+#if !FUYAO_PORTABLE
 extension TaskEngine {
     /// Optional host-imposed ceiling. The normal desktop interface has a
     /// single composer and resolves a new scope for each utterance.
@@ -42,6 +43,7 @@ extension TaskEngine {
         guard localReply == nil else { return }
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        let continuingGoal = question?.requiresReadback == true
         let previous = pilot
         previous?.cancel()
         voice.hush()
@@ -53,7 +55,8 @@ extension TaskEngine {
         phase = .looking
         pilot = Task { [weak self] in
             await previous?.value
-            await self?.drive(text, spoken: source == "voice", allowRecall: false)
+            await self?.drive(text, spoken: source == "voice", allowRecall: false, continuingGoal: continuingGoal)
         }
     }
 }
+#endif

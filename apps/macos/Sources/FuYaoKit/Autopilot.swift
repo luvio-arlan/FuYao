@@ -9,7 +9,7 @@ extension TaskEngine {
     public enum Route: Sendable, Equatable { case none, local, learned(String), model(String), missing, web(String) }
 
     public struct Answer: Equatable, Sendable {
-        public enum Outcome: String, Sendable { case saying, done, partial, failed }
+        public typealias Outcome = CompletionOutcome
         public var text: String
         public var outcome = Outcome.saying
         /// 模型说完成、但没有核实到的步数。
@@ -31,6 +31,7 @@ extension TaskEngine {
         public internal(set) var localValue = false
         /// The entire proposed choice is already spoken in the prompt.
         public internal(set) var localCheck = false
+        var requiresReadback = false
     }
 
     /// 要发给谁、发什么。用户点头之前，一个字节都不会出去。
@@ -67,7 +68,7 @@ extension TaskEngine {
     }
 
     /// 快路没有完全读懂的一句话，到这里来。先想本机学过没有，再请模型。
-    func drive(_ text: String, spoken: Bool = false, allowRecall: Bool = true) async {
+    func drive(_ text: String, spoken: Bool = false, allowRecall: Bool = true, continuingGoal: Bool = false) async {
         guard !Task.isCancelled else { return }
         if interaction == .web {
             await searchWeb(text, spoken: spoken)
@@ -76,7 +77,16 @@ extension TaskEngine {
         }
         nextImage = nil
         defer { if !Task.isCancelled { nextImage = nil } }
-        var record = Record(text: text, first: !talking, spoken: spoken)
+        var goal = interaction == .auto ? Skills.completionGoal(text) : CompletionGoal(kind: .answer)
+        // A terse revision may omit the original verb. It cannot release the
+        // previous task's evidence requirement or inherit its success.
+        if continuingGoal || (interaction == .auto && goal.kind == .answer && !underway.isEmpty
+            && Skills.completionGoal(underway).kind != .answer) {
+            goal = CompletionGoal(kind: .unresolved)
+        }
+        var record = Record(text: text, first: !talking,
+                            scope: CompletionScope(task: taskId, revision: rev, stops: stops),
+                            goal: goal, spoken: spoken)
         do {
             for s in current where s.verb == "open_app" {
                 let r = try await settled(s.id)
@@ -88,7 +98,7 @@ extension TaskEngine {
             try Task.checkCancellation()
             try requireResolvedEffects()
             // 有模型时，学过的做法只说给它参考，照不照做由它看着眼前的界面定。没有模型才照着做一遍。
-            if allowRecall, interaction == .auto, materials.isEmpty, let h = recall(text) {
+            if allowRecall, record.goal.kind == .answer, interaction == .auto, materials.isEmpty, let h = recall(text) {
                 if models.active != nil { record.hint = h.outline }
                 else if try await replay(h) {
                     try Task.checkCancellation()
@@ -190,6 +200,9 @@ extension TaskEngine {
         let text: String
         /// 对话里的第一句。接着上文说的话离开上文就没有意义，不学。
         let first: Bool
+        let scope: CompletionScope
+        var goal: CompletionGoal
+        var binding: CompletionBinding?
         var spoken = false
         var moves: [[String: Any]] = []
         /// 用到了离开这次就没有意义的东西（读文件、写文件），或者有一步结果说不清。
@@ -221,7 +234,10 @@ extension TaskEngine {
         // 交了文件就先不看屏幕，模型明说要看才看；用户说了只发文字，就一直不看。
         var wants = interaction == .guide || interaction == .form || materials.isEmpty, mute = textOnly
         var sees: Bool { interaction != .ask && wants && !mute && actuator.workingApp.map { AX.may($0.bundleIdentifier) } ?? false }
-        if sees { try await look(settle: false) }
+        if sees {
+            try await look(settle: false)
+            record.binding = CompletionBinding(record.goal, app: actuator.workingApp, shot: seenShot)
+        }
         if interaction == .form, !sees || seenShot?.windowRef == nil { throw AX.Failure.noWindow }
         let pre = current.filter { $0.status == .verified }.map(\.title)
         // 控件说不清的窗口，把画面一并给会看图的模型。没许可过就先问一次，只问一次。
@@ -270,7 +286,7 @@ extension TaskEngine {
             default: break
             }
             if !first.isEmpty || shownFrame != nil { measure(p) }
-            let turn = try await ask(p)
+            let turn = try await ask(p, holdText: record.goal.kind != .answer || !record.failures.isEmpty)
             try requireResolvedEffects()
             // 问着问着发现该看屏幕或者该动手：换成能操作的那一种，用用户的原话重新来。
             if interaction == .ask, !mute, turn.calls.contains(where: { $0["name"] as? String == "use_mac" }) {
@@ -278,6 +294,7 @@ extension TaskEngine {
                 try brain.call("abort")
                 answer = nil
                 interaction = .auto
+                record.goal = Skills.completionGoal(record.text)
                 phase = .looking
                 try await converse(p, &record, files: files)
                 return
@@ -296,7 +313,7 @@ extension TaskEngine {
                 return
             }
             if turn.calls.isEmpty {
-                close(["summary": answer?.text ?? "", "outcome": "done"], p, record)
+                try await close(["summary": answer?.text ?? "", "outcome": "done"], p, record)
                 return
             }
             phase = .working
@@ -399,12 +416,13 @@ extension TaskEngine {
                 case "ask":
                     if record.spoken { voice.say(input["question"] as? String ?? "") }
                     question = Question(text: input["question"] as? String ?? "", options: (input["options"] as? [String] ?? []).prefix(4).map { $0 })
+                    question?.requiresReadback = record.goal.kind != .answer
                     answer = nil
                     say(L("已经问了，等用户回答。", "Question sent. Wait for the user."))
                     over = true
                 case "finish":
                     say(L("好。", "OK."))
-                    close(input, p, record)
+                    try await close(input, p, record)
                     over = true
                 default:
                     record.failures.append(L("不支持这个工具，没有执行。", "Unsupported tool. No action taken."))
@@ -429,6 +447,9 @@ extension TaskEngine {
                     items[items.count - 1]["text"] = "\(items[items.count - 1]["text"] ?? "")\n" + L("刚才一闪而过的字：", "Briefly shown: ") + flashed.joined(separator: L("、", ", "))
                 }
             }
+            // A local verdict replaces the assistant turn, including its raw
+            // tool arguments. Do not append tool results to a cleared session.
+            if over, !talking { return }
             let r = try brain.call("results", ["items": items, "images": images, "progressed": progressed, "screen": shows])
             if over { return }
             if r["halt"] as? Bool == true {
@@ -448,15 +469,38 @@ extension TaskEngine {
         ]
     }
 
-    private func close(_ input: [String: Any], _ p: ModelProfile, _ record: Record) {
+    private func close(_ input: [String: Any], _ p: ModelProfile, _ record: Record) async throws {
+        try Task.checkCancellation()
+        guard record.scope.accepts(task: taskId, revision: rev, stops: stops) else { throw CancellationError() }
         let said = Answer.Outcome(rawValue: input["outcome"] as? String ?? "") ?? .done
-        let blocked = current.filter { !$0.superseded && [.failed, .review, .stopped, .running, .waiting].contains($0.status) }
+        let blocked = current.filter { [.failed, .review, .stopped, .running, .waiting].contains($0.status) }
         let loose = max(blocked.count, record.failures.count)
         let some = record.completed > 0 || current.contains { [.verified, .review].contains($0.status) }
+        if record.goal.kind != .answer {
+            var readback = CompletionGoal.Readback()
+            if record.goal.kind == .url, !textOnly {
+                let browser = current.last(where: { $0.verb == "launch_url" })?.appId
+                    ?? NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!).flatMap { Bundle(url: $0)?.bundleIdentifier }
+                readback.document = Actuator.browserDocument(browser)
+            } else if let binding = record.binding, !textOnly {
+                readback = await binding.read(record.goal)
+            }
+            try Task.checkCancellation()
+            guard record.scope.accepts(task: taskId, revision: rev, stops: stops) else { throw CancellationError() }
+            let verdict = record.goal.assess(readback, loose: loose, progressed: some)
+            goalVerified = verdict.outcome == .done
+            ledger.log("goal_checked", ["evidence": record.goal.kind.rawValue, "checked": verdict.check.matched,
+                                        "total": verdict.check.matched + verdict.check.missing, "outcome": verdict.outcome.rawValue])
+            discardModelClaim()
+            answer = Answer(text: verdict.text, outcome: verdict.outcome, unverified: verdict.unverified, model: p.short)
+            if record.spoken, micLive { voice.say(verdict.text) }
+            return
+        }
         var text = input["summary"] as? String ?? ""
         var outcome = said
         // The model's prose cannot turn an unverified tool result into success.
-        if said == .done && loose > 0 {
+        if loose > 0 {
+            discardModelClaim()
             outcome = some ? .partial : .failed
             if let step = blocked.first {
                 text = step.note.isEmpty ? L("「\(step.title)」做了，但没看到结果。", "Couldn’t verify “\(step.title)”.") : L("\(step.title)「\(step.note)」", "\(step.title) — \(step.note)")
@@ -478,6 +522,14 @@ extension TaskEngine {
         }
         guard outcome == .done, loose == 0, record.clean, record.standsAlone, turn == 1 || !Self.leans(record.text), !record.moves.isEmpty else { return }
         if let r = try? brain.call("learn", ["said": record.text, "moves": record.moves]), r["id"] != nil { saveHabits() }
+    }
+
+    /// The decoder stores both natural text and finish(summary). Keep only
+    /// the local conclusion via rememberTurn, never the superseded claim.
+    private func discardModelClaim() {
+        _ = try? brain.call("clear")
+        talking = false
+        seenShot = nil
     }
 
     private func permit(_ p: ModelProfile, files: AttachmentScope, canAskWithoutContext: Bool) async throws -> ConsentAnswer {
@@ -538,7 +590,7 @@ extension TaskEngine {
     }
 
     /// 问一次模型。边收边解：第一个完整的步骤一到，能先动手的就先动手。
-    private func ask(_ p: ModelProfile) async throws -> Reply {
+    private func ask(_ p: ModelProfile, holdText: Bool = false) async throws -> Reply {
         var tries = 0, stale = false
         while true {
             try Task.checkCancellation()
@@ -561,7 +613,7 @@ extension TaskEngine {
             let web = interaction == .web
             var pendingSummary = ""
             var tooLong = false
-            if !web { answer = Answer(text: "", model: p.short) }
+            if !web { answer = holdText ? nil : Answer(text: "", model: p.short) }
             ledger.log("model_request", ["bytes": body.utf8.count, "local": p.local])
 
             let requestBegan = Ledger.now
@@ -586,8 +638,10 @@ extension TaskEngine {
                         }
                         pendingSummary += fragment
                     } else {
-                        phase = .answering
-                        if verifiedSheet == nil { answer?.text += fragment }
+                        if !holdText {
+                            phase = .answering
+                            if verifiedSheet == nil { answer?.text += fragment }
+                        }
                     }
                 case "step":
                     let call = e["call"] as? Int ?? 0
@@ -791,7 +845,6 @@ extension TaskEngine {
             lines.append(L("\(i + 1). \(r.title)：\(r.text)", "\(i + 1). \(r.title) — \(r.text)"))
             if r.ok {
                 if b?.verb != "wait" { any = true }
-                if let b, !["wait", "point", "draw", "erase"].contains(b.verb) { recover(&record) }
                 if let b, b.verb == "point" {
                     if interaction == .guide {
                         record.point = r.text
@@ -809,12 +862,6 @@ extension TaskEngine {
             }
         }
         return (lines.joined(separator: "\n"), ok, any)
-    }
-
-    /// 前面没成的，换了办法做成了，就不再算这件事没做完。停下和等确认的不在此列。
-    private func recover(_ record: inout Record) {
-        record.failures.removeAll()
-        for s in current where s.status == .failed || s.status == .review && s.light { edit(s.id) { $0.superseded = true } }
     }
 
     func proposedFields(_ calls: [[String: Any]]) throws -> [FieldProposal] {
@@ -964,7 +1011,7 @@ extension TaskEngine {
             let browser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!).flatMap { Bundle(url: $0)?.bundleIdentifier }
             opens = browser
             seen(nil)
-            id = propose("launch_url", target: Target(kind: "url", ref: b.params["url"], appId: browser), params: b.params, effect: EffectID.equals([("app:\(browser ?? "")", "visible")]), title: b.title, appId: browser, by: "model")
+            id = propose("launch_url", target: Target(kind: "url", ref: b.params["url"], appId: browser), params: b.params, effect: EffectID.equals([("document", "matched")]), title: b.title, appId: browser, by: "model")
             confirmItems[id] = [b.params["url"] ?? ""]
         default:
             guard let app = actuator.workingApp, !app.isTerminated else { return no(L("没有正在操作的应用，先打开一个", "Open an app first.")) }

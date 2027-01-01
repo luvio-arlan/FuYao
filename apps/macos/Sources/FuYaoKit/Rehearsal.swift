@@ -18,6 +18,7 @@ public final class Rehearsal: NSObject, NSTableViewDataSource {
         window.title = "留言板"
         window.isReleasedWhenClosed = false
         func place(_ v: NSView, _ r: NSRect) { v.frame = r; window.contentView!.addSubview(v) }
+        status.setAccessibilityIdentifier(CompletionBinding.receiptID)
         heading.setAccessibilityLabel("标题")
         secret.setAccessibilityLabel("密码")
         body.setAccessibilityLabel("正文")

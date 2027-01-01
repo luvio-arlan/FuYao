@@ -31,7 +31,7 @@ fn outside<'a>(s: &'a str, separators: &[&str]) -> Option<(&'a str, &'a str)> {
     None
 }
 
-fn value(raw: &str) -> Option<&str> {
+pub(super) fn value(raw: &str) -> Option<&str> {
     let raw = raw.trim().trim_start_matches([':', '：', ' ']);
     let raw = raw.strip_suffix(['。', '.']).unwrap_or(raw).trim_end();
     let text = literal(raw);

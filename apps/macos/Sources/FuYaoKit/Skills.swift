@@ -112,11 +112,6 @@ public struct ParseContext: Codable, Sendable {
     public init() {}
 }
 
-public struct FieldValue: Codable, Equatable, Sendable {
-    public let label: String, text: String
-    public init(label: String, text: String) { self.label = label; self.text = text }
-}
-
 public enum Guide: String, Decodable, Sendable {
     case numbers, fields, words, hide, nextPage, previousPage, nextField, previousField
     case chooseFiles, selectedFiles, listFiles, detachLast, detachAll
@@ -243,6 +238,12 @@ public enum Skills {
         let answer: String?
     }
 
+    static func completionGoal(_ text: String) -> CompletionGoal {
+        struct R: Encodable { let op = "completionGoal"; let text: String }
+        // A mismatched library must never license a success claim.
+        return (try? call(R(text: text))) ?? CompletionGoal(kind: .unresolved)
+    }
+
     static func resolve(_ text: String, _ context: ParseContext, previous: Interaction) throws -> Turn {
         struct R: Encodable { let op = "resolve"; let text: String; let context: ParseContext; let previous: Interaction }
         return try call(R(text: text, context: context, previous: previous))
@@ -282,6 +283,7 @@ public enum Skills {
         return response?.amount
     }
 
+    #if !FUYAO_PORTABLE
     public static func quotes(_ files: [MaterialFile], user: [UserFact], lens: QuoteLens, export: Bool = false, english: Bool = AppLanguage.usesEnglish) throws -> Quotes {
         struct R: Encodable { let op = "quotes"; let materials: [Material]; let user: [UserFact]; let lens: QuoteLens; let export: Bool; let language: String }
         return try report(R(materials: materials(files), user: user, lens: lens, export: export, language: english ? "en" : "zh"), bytes: \Quotes.bytes)
@@ -321,6 +323,8 @@ public enum Skills {
         if let buffer = result.bytes { view[keyPath: bytes] = Data(bytes: buffer, count: result.len) }
         return view
     }
+
+    #endif
 
     private struct Reply<T: Decodable>: Decodable { let ok: T?; let error: String? }
 

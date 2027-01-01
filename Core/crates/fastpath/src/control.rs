@@ -4,6 +4,8 @@
 use crate::{Command, Context, FieldValue, Guide, names::app_list, num::chinese};
 
 mod assignment;
+mod completion;
+pub use completion::{CompletionGoal, completion_goal};
 mod row;
 pub(crate) use row::at_row;
 mod form;

@@ -26,8 +26,6 @@ public final class TaskEngine {
         enum Slip: Error, Sendable { case changed, covered }
         /// 点开、滚动这类做重了也不要紧的动作。没看到变化时可以接着看、接着做。
         var light = false
-        /// 没成，但后来换了办法做成了。
-        var superseded = false
         /// 从提交到核验通过的毫秒数。
         public var elapsed: Double?
         public var undoable = false
@@ -132,6 +130,7 @@ public final class TaskEngine {
     public private(set) var voiceFallback = false
     public private(set) var level: Float = 0
     public private(set) var report: TaskReport?
+    @ObservationIgnored var goalVerified: Bool?
     public private(set) var apps: [String: InstalledApp] = [:]
     /// Submitted application payload bytes, excluding headers, authentication, local endpoints and downloads.
     public internal(set) var egressBytes = 0
@@ -1156,7 +1155,7 @@ public final class TaskEngine {
 
     func launch(_ url: String, app: String?, title: String) {
         let browser = app ?? NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!).flatMap { Bundle(url: $0)?.bundleIdentifier }
-        propose("launch_url", target: Target(kind: "url", ref: url, appId: browser), effect: EffectID.equals([("app:\(browser ?? "")", "visible")]), title: title, appId: browser)
+        propose("launch_url", target: Target(kind: "url", ref: url, appId: browser), effect: EffectID.equals([("document", "matched")]), title: title, appId: browser)
     }
 
     /// 系统还没让扶摇碰这个应用：说清楚是哪一个，停下来等用户。
@@ -1258,6 +1257,8 @@ public final class TaskEngine {
             send(["type": "startTask", "taskId": id, "ts": UInt64(Ledger.now)])
         }
         checkingStop = nil
+        goalVerified = nil
+        report = nil
         if newTurn {
             reportReading = nil
             spokenReportTurn = nil
@@ -1413,7 +1414,9 @@ public final class TaskEngine {
             settle(s)
             announceReportIfReady()
         case .report(let r):
-            report = r
+            var assessed = r
+            assessed.goalVerified = goalVerified
+            report = assessed
             ledger.log("task_report", [
                 "verified": r.verified, "needs_review": r.needsReview.map(\.actionId), "failed_or_unexecuted": r.failedOrUnexecuted.map(\.actionId),
             ])
@@ -1508,6 +1511,7 @@ public final class TaskEngine {
         if d.verb == "open_app", let id = d.target.appId {
             return Actuator.state(ofApp: id) == "running" ? L("已启动，但没看到窗口", "Started, but no window appeared") : L("没等到它启动完成", "The app took too long to start")
         }
+        if d.verb == "launch_url" { return L("没能核对浏览器当前的网址，请检查页面。", "Couldn’t verify the browser’s current URL. Check the page.") }
         if d.verb == "quit_app" { return L("它还开着，可能在等你决定要不要保存", "Still open. Check for a save prompt.") }
         return d.verb == "undo" ? L("还没看到结果，请看一眼", "The action is still pending. Check the result.") : L("已执行，但没看到变化", "Sent the action, but saw no change")
     }

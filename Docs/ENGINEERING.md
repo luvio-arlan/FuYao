@@ -13,6 +13,8 @@ bash scripts/cloud.sh test
 
 [云端脚本](../scripts/cloud.sh) 要求基础镜像提供 cc、curl、zsh、shasum 和 Python 3。依赖或锁文件变动后再执行 setup。只有下列 Mac 路径能完成桌面端验收。
 
+若另有 Swift 6.2 或更新版本，可用 `./scripts/test_portable_swift.sh`。需将 cargo、protoc 和 swift 放入 PATH。脚本离线构建 Rust，在临时 SwiftPM 包中链接同一静态库，使用实际 C 头文件和生产 Swift 源码。仅编入不依赖 AppKit 的部分。运行前后不替换 Mac 包，不需要桌面权限。全量 Swift 用仓库基线 Swift 6.4.4 做语法复核。
+
 ## 构建和安装
 
 使用 macOS 26、提供 Swift 6.2 与 macOS 26 SDK 的 Xcode、Rust 1.88 或更新版本、Python 3 和 zsh。完整检查还用到 rustfmt、Clippy 和 `protoc`。首次准备 Cargo 缓存需要网络。
@@ -84,6 +86,14 @@ python3 scripts/agent_episodes.py --runner "$FUYAO_NATIVE_RUNNER" --weights "$FU
 ```
 
 每次提交后用 `fuya_core_poll_commands` 拉取命令数组。先传空缓冲区获取含尾部 NUL 的字节数，容量足够时才会出队。负值表示错误。
+
+### 完成条件与动作报告
+
+`fuya_skill_call` 增加 `{"op":"completionGoal","text":"以北岸为题保存草稿"}`。只读用户本轮原话，返回 `ok.kind` 及可选的 `window`、`fields`、`url`。草稿、字段和 URL 对应 `draft`、`fields`、`url`。不确定的受控写入返回 `unresolved`，未知库也按待核实处理。`answer` 保留普通回答和未纳入该契约的旧路径。完成条件不创建操作许可。
+
+Swift 宿主保留原始窗口和对象绑定，收尾核对 task、revision、停止代次、完整新快照和未裁切的字段值。自有窗口的保存状态栏使用 `FuYao.savedDraftTitle`，只有同一进程、同一对象的草稿回执及完全相符的标题才能通过。没有可靠适配的外部页面、任意正文或弹出的成功提示均不能证明保存。网址要求前台目标浏览器的 AXDocument 匹配，路径、查询与片段保留大小写，读不到或跳转后不匹配会待核实。URL 动作谓词只传 `document = matched`，不把网页地址带进核验日志。
+
+`TaskReport.goalVerified` 是 Swift 宿主附加的本轮结论。true 表示达成，false 表示未核实，nil 表示没有本轮独立结论。原 Rust 三栏仍只描述动作，不能把空列表解释成任务已完成。诊断事件 `goal_checked` 只记录类别、条件数量和结果。
 
 核心按 `taskId` 和 `instrRev` 识别当前指令，用 `basis.obsSeq` 引用观察。`proposal` 可能被拒绝、要求重新绑定、等待确认或获准派发。确认关联 `actionId` 和 `confirmHash`。平台用 `actionId` 与 `corrId` 回执，接受后还要提交结果证据。取消后仍要核对已投递动作。Rust 核心恢复快照时，已派发未核验项进入 `uncertain`，避免重放。当前 macOS 宿主只持久化未决项数量，不具备逐项恢复能力。
 

@@ -25,6 +25,9 @@ enum Request {
         #[serde(default)]
         previous: Scope,
     },
+    CompletionGoal {
+        text: String,
+    },
     VoiceDraft {
         text: String,
     },
@@ -98,6 +101,7 @@ fn run(r: Request) -> Value {
             previous,
         } => json!(resolve(&text, &context, previous)),
         Request::Parse { text, context } => json!(parse(&text, &context)),
+        Request::CompletionGoal { text } => json!(fuyafastpath::completion_goal(&text)),
         Request::VoiceDraft { text } => json!(fuyafastpath::voice_draft(&text)),
         Request::MatchRow {
             label,
@@ -319,5 +323,53 @@ pub unsafe extern "C" fn fuya_report_call(ptr: *const u8, len: usize) -> FuyaShe
     match result {
         Ok((json, data)) => FuyaSheetResult::new(json, data),
         Err(e) => FuyaSheetResult::new(json!({"error":e}).to_string(), vec![]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completion_never_uses_the_model_as_the_source_of_a_goal() -> Result<(), serde_json::Error> {
+        for (text, expected) in [
+            (
+                "在留言板里以北岸为题存一份草稿",
+                json!({"kind":"draft","window":"留言板","fields":[{"label":"标题","text":"北岸"}]}),
+            ),
+            (
+                "请以「001 Blue」为题保存草稿",
+                json!({"kind":"draft","fields":[{"label":"标题","text":"001 Blue"}]}),
+            ),
+            (
+                "Save a draft titled “Quarter 2”.",
+                json!({"kind":"draft","fields":[{"label":"Title","text":"Quarter 2"}]}),
+            ),
+            (
+                "工号填入「00042」，先不要提交。",
+                json!({"kind":"fields","fields":[{"label":"工号","text":"00042"}]}),
+            ),
+            (
+                "Open https://example.org/Case?q=One",
+                json!({"kind":"url","url":"https://example.org/Case?q=One"}),
+            ),
+            (
+                "在留言板里以北岸为题存一份草稿，再发给小李",
+                json!({"kind":"unresolved"}),
+            ),
+            (
+                "Save a draft titled A and send it",
+                json!({"kind":"unresolved"}),
+            ),
+            ("替我把这份草稿发出去", json!({"kind":"unresolved"})),
+            ("如何保存草稿？", json!({"kind":"answer"})),
+            ("What is a draft?", json!({"kind":"answer"})),
+        ] {
+            let request =
+                json!({"op":"completionGoal","text":text,"summary":"Saved","title":"ignored"});
+            let result: Value = serde_json::from_str(&call(&request.to_string()))?;
+            assert_eq!(result["ok"], expected, "{text}: {result}");
+        }
+        Ok(())
     }
 }

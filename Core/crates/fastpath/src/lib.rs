@@ -14,6 +14,7 @@ mod sites;
 mod sketch;
 mod voice_draft;
 
+pub use control::{CompletionGoal, completion_goal};
 pub use route::{Scope, Turn, resolve};
 pub use rules::parse;
 pub use voice_draft::voice_draft;

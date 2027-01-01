@@ -77,6 +77,9 @@ public struct TaskReport: Codable, Sendable, Equatable {
         public let detail: String
     }
 
+    /// Only the host can bind AX objects. Nil means no independent task
+    /// assessment. The arrays below remain the core's per-action evidence.
+    public internal(set) var goalVerified: Bool?
     public let verified: [String]
     public let needsReview: [Item]
     public let failedOrUnexecuted: [Item]

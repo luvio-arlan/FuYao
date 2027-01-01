@@ -1,0 +1,79 @@
+import AppKit
+
+/// Bound from the first authorized observation. A later screen read cannot
+/// silently choose a different document, row, field or receipt.
+@MainActor
+struct CompletionBinding {
+    private let window: Actuator.Window
+    private let fields: [Actuator.Binding]
+    private let receipt: AXUIElement?
+
+    // Local AX contract. Never accept a web page's text, a transient toast,
+    // an editable value or another process imitating this identifier.
+    static let receiptID = "FuYao.savedDraftTitle"
+
+    private static func receipt(in shot: Scan.Shot) -> AXUIElement? {
+        guard shot.pid == ProcessInfo.processInfo.processIdentifier else { return nil }
+        let matches = shot.elements.indices.filter { i in
+            let node = shot.elements[i]
+            return node.ident == receiptID && node.role == "AXStaticText" && node.shown
+                && !node.edit && !node.secret && shot.refs.indices.contains(i)
+        }
+        guard matches.count == 1, let i = matches.first else { return nil }
+        return shot.refs[i]
+    }
+
+    init?(_ goal: CompletionGoal, app: NSRunningApplication?, shot: Scan.Shot?) {
+        guard let expected = goal.fields, !expected.isEmpty, let app, let shot, !shot.partial,
+              let window = Actuator.Window(app), window.matches(shot),
+              goal.window == nil || goal.window == window.title else { return nil }
+        let groups = ControlIndex(shot).matches(expected.map(\.label), fields: true)
+        var bindings: [Actuator.Binding] = []
+        var used = Set<Int>()
+        for group in groups {
+            guard group.count == 1, let entry = group.first, used.insert(entry.raw).inserted,
+                  shot.refs.indices.contains(entry.raw) else { return nil }
+            let element = shot.refs[entry.raw]
+            let target = Target(kind: "element", label: entry.label, role: entry.role, appId: app.bundleIdentifier)
+            guard !AX.protected(element),
+                  var binding = Actuator.Binding(app, target: target, verb: "type", ref: element),
+                  binding.matches(shot, raw: entry.raw, typing: true) else { return nil }
+            bindings.append(binding)
+        }
+        guard bindings.count == expected.count else { return nil }
+        self.window = window
+        fields = bindings
+        receipt = goal.kind == .draft ? Self.receipt(in: shot) : nil
+    }
+
+    func read(_ goal: CompletionGoal) async -> CompletionGoal.Readback {
+        guard window.current(), let expected = goal.fields else { return .init() }
+        let shot = await Scan.capture(window.pid)
+        guard !Task.isCancelled, !shot.partial, window.matches(shot), window.current() else { return .init() }
+        let groups = ControlIndex(shot).matches(expected.map(\.label), fields: true)
+        let values = zip(fields, groups).map { binding, group -> String? in
+            guard group.count == 1, let item = group.first, shot.refs.indices.contains(item.raw),
+                  let element = binding.element, CFEqual(shot.refs[item.raw], element),
+                  binding.sameControl(), !AX.protected(element) else { return nil }
+            return AX.attr(element, kAXValueAttribute)
+        }
+        var saved: String?
+        if let receipt, let fresh = Self.receipt(in: shot), CFEqual(fresh, receipt),
+           window.contains(receipt), let text: String = AX.attr(receipt, kAXValueAttribute),
+           text.hasPrefix("已存：") {
+            saved = String(text.dropFirst(3))
+        }
+        guard window.current() else { return .init() }
+        return .init(values: values, savedTitle: saved)
+    }
+}
+
+extension Actuator {
+    /// AXDocument identifies the actual selected document. A running browser
+    /// or an address typed into (but not loaded from) a search box is not proof.
+    static func browserDocument(_ id: String?) -> String? {
+        guard let id, let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == id,
+              let window = Window(app), window.current(), app.isActive else { return nil }
+        return window.identity.document
+    }
+}

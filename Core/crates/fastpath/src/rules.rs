@@ -446,8 +446,7 @@ impl Reader<'_> {
                 return true;
             }
         }
-        let lower = obj.trim().to_lowercase();
-        if let Some(u) = web_address(&lower) {
+        if let Some(u) = web_address(obj.trim()) {
             self.out.push(Command::OpenUrl { url: u });
             return true;
         }
@@ -728,11 +727,19 @@ impl Reader<'_> {
 }
 
 fn web_address(s: &str) -> Option<String> {
-    let body = s
-        .strip_prefix("https://")
-        .or_else(|| s.strip_prefix("http://"))
-        .unwrap_or(s);
-    let host = body.split('/').next()?;
+    // Only the authority is case insensitive. Do not rewrite the resource
+    // that the user named or its query, percent escapes and fragment.
+    let body = match s.split_once("://") {
+        Some((scheme, body))
+            if scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http") =>
+        {
+            body
+        }
+        Some(_) => return None,
+        None => s,
+    };
+    let host = body.split(['/', '?', '#']).next()?.to_ascii_lowercase();
+    let tail = body.get(host.len()..)?;
     let tld = host.rsplit_once('.')?.1;
     let known = [
         "com", "cn", "org", "net", "io", "ai", "dev", "app", "edu", "gov", "co", "me",
@@ -742,7 +749,7 @@ fn web_address(s: &str) -> Option<String> {
         && host
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
-    (known && clean).then(|| format!("https://{body}"))
+    (known && clean).then(|| format!("https://{host}{tail}"))
 }
 
 /// 说的是窗口本身的大小和位置。「缩小窗口」是变小一圈，收进程序坞要说「最小化」。
