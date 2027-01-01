@@ -30,10 +30,7 @@ bench() {
   python3 scripts/test_probe_phrasing.py
   python3 scripts/test_probe_loop.py
   python3 scripts/test_summarize_loop.py
-  python3 scripts/test_compare_wait.py
-  python3 scripts/test_compare_plans.py
-  python3 scripts/test_compare_motion.py
-  python3 scripts/test_compare_refresh.py
+  python3 -B -m unittest discover -s scripts -p 'test_compare_*.py'
   python3 scripts/third_party.py
   python3 fixtures/bench.py selftest
 }

@@ -24,8 +24,8 @@ let package = Package(name: "Portable", targets: [
 ])
 EOF
 cp -R Sources/CoreFFI "$dir/Sources/"
-cp Sources/FuYaoKit/{Brain,ShotAllocator,MotionWindow,VisualEvidence,VisualWord,VisualTiles,ScreenGeometry,GuideLocation,GuidePlacement,GuidedSteps,ShortPlan,ClickEffect,Motion,TargetWait,UserTakeover,PlatformDelivery,ObservationFrame,SceneSample,CheckedEdits,CompletionGoal,FormPlan,FormTransaction,Language,Skills,Interaction,RustCore,Ledger,LedgerStorage}.swift "$dir/Sources/FuYaoKit/"
-cp Tests/FuYaoKitTests/{ShotAllocatorTests,MotionWindowTests,VisualEvidenceTests,VisualWordTests,VisualTilesTests,VisualRegionTests,GuideGeometryTests,GuidedStepsTests,ShortPlanTests,ClickEffectTests,PointerMotionTests,TargetWaitTests,TakeoverTests,DeliveryTests,ControlBridgeTests,SceneSampleTests,CheckedEditsTests,CompletionGoalTests,FormTransactionTests,LedgerTests,FormPlanTests}.swift "$dir/Tests/FuYaoKitTests/"
+cp Sources/FuYaoKit/{Brain,ShotAllocator,FrameOptics,ShotReaders,MotionWindow,VisualEvidence,VisualWord,VisualTiles,ScreenGeometry,GuideLocation,GuidePlacement,GuidedSteps,ShortPlan,ClickEffect,Motion,TargetWait,UserTakeover,PlatformDelivery,ObservationFrame,SceneSample,CheckedEdits,CompletionGoal,FormPlan,FormTransaction,Language,Skills,Interaction,RustCore,Ledger,LedgerStorage}.swift "$dir/Sources/FuYaoKit/"
+cp Tests/FuYaoKitTests/{ShotAllocatorTests,FrameOpticsTests,ShotReadersTests,MotionWindowTests,VisualEvidenceTests,VisualWordTests,VisualTilesTests,VisualRegionTests,GuideGeometryTests,GuidedStepsTests,ShortPlanTests,ClickEffectTests,PointerMotionTests,TargetWaitTests,TakeoverTests,DeliveryTests,ControlBridgeTests,SceneSampleTests,CheckedEditsTests,CompletionGoalTests,FormTransactionTests,LedgerTests,FormPlanTests}.swift "$dir/Tests/FuYaoKitTests/"
 # The portable target has no ApplicationServices. Provide only the error
 # case used by CheckedEdits. Never substitute a working AX operation.
 echo 'enum AX { enum Failure: Error { case changed } }' > "$dir/Sources/FuYaoKit/AXFailure.swift"

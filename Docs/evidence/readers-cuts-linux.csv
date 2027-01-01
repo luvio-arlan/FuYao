@@ -1,0 +1,7 @@
+fixture,frames,initial_hits,initial_false,hits,missed,false,flashes,blocked,blocked_false,independent_valid,proposals,planned,plan_valid
+hard,2160,8,0,8,0,0,0,0,0,0,1089,1,1
+subtle,2160,1,0,8,0,0,0,0,0,0,1089,1,1
+flash,2160,8,18,8,0,0,9,9,0,0,270,1,1
+faint,2160,0,0,0,8,0,0,0,0,0,2041,0,0
+double,2160,8,18,8,0,18,18,0,0,0,261,1,1
+lighthouse,540,8,0,8,0,0,0,0,0,0,279,1,1

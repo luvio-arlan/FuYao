@@ -308,6 +308,33 @@ swiftc -O -whole-module-optimization -parse-as-library -swift-version 6 \
 
 合成数据种子 421955，源片段可变长、打乱输入，8 段剪辑、最小间隔 1、亮度代价系数 1。每档预热一组，21 组交替运行顺序，比较整组所选编号和总分。P95 采用向上取整的样本秩。独立拿最高分用来暴露冲突，不代表有约束的最优选片。单元测试另用种子 15072，最多九个可选片段和四个位置，穷举每个允许的有序组合。
 
+### 多路读片
+
+E11b 用 Swift 6.2 以上、Python 3 标准库。运行 [compare_readers.py](../scripts/compare_readers.py) 生成 5 组已知切点的 RGB24 片段，使用同一个优化编译的 Swift 程序处理。输出目录必须不存在。没有访问桌面、模型或网络。
+
+```sh
+d=$(mktemp -d)
+python3 -B scripts/compare_readers.py "$d/results" --fps 60 --repeats 18
+cat "$d/results/cuts.csv" "$d/results/timing.csv"
+./scripts/test_portable_swift.sh --filter 'ShotReadersTests|FrameOpticsTests'
+```
+
+每组 36 秒，9 个镜头，每镜头 4 秒。硬切、较近灰度、单帧闪光用于开发，更接近的灰度和两帧闪光检验局限。只对硬切和可选样片计时。单路先算参考答案，然后轮换六种工作线程上限与批量组合。逐轮核对每帧特征、候选及所选时间线。工作线程由 Swift 调度，`workers` 仅表示同时在途的任务上限。计时不含素材解码、编译、图形界面和编码。当轮输出的 `trace` 来自额外一次四路、每批 16 帧的实测，以完成顺序记录片段和单调时钟。Python 用原始分镜时刻检验切点、覆盖、重叠、重复和闪光，另从相同帧差复算首版阈值。
+
+可选样片《海风》由[独立脚本](../scripts/edit_check/lighthouse.py)生成。测试使用 Blender 4.3.2 后台 Cycles、FFmpeg 7.1.5。脚本在后台重置空场景。仅指定本次生成的新目录，避免复用其他版本的 JPEG。先按 60 Hz 构造时间，每四帧取一帧做 15 fps 快速样片。完整 720p 版本用新目录、`WIDTH=1280 SAMPLES=6 FRAMES=0:2160`，编码和实验改为 60 fps，CPU 渲染耗时数小时。
+
+```sh
+d=$(mktemp -d)
+WIDTH=320 SAMPLES=1 RENDER="$d/images" FPS=60 \
+  FRAMES="$(python3 -c 'print(",".join(map(str,range(0,2160,4))))')" \
+  blender --factory-startup -b -t 2 --python-exit-code 1 -P scripts/edit_check/lighthouse.py
+ffmpeg -nostdin -n -loglevel error -framerate 15 -pattern_type glob -i "$d/images/*.jpg" \
+  -c:v libx264 -preset fast -crf 14 -an -pix_fmt yuv420p -movflags +faststart "$d/sea.mp4"
+python3 -B scripts/compare_readers.py "$d/read" --fps 15 --lighthouse "$d/sea.mp4"
+```
+
+[ShotFilm](../apps/macos/Sources/FuYaoKit/FrameOptics.swift) 限 16–320 像素宽高，1–120 整数帧率，最多 16,384 帧、256 MiB。实验统一缩到 96 × 54。[ShotReaders](../apps/macos/Sources/FuYaoKit/ShotReaders.swift) 限同时 1–16 个任务，每批 1–256 帧。越过批次只借前文，不重复记完成数。所有切点和候选编号均从第 0 帧起算。画面变化估计会受压缩、曝光、抖动和淡入淡出影响。报告中的 `plan_valid` 只证明符合这些已知结构条件。
+
 ### 单击能否核验
 
 保留原 AX 对象和角色。[BoundClick](../apps/macos/Sources/FuYaoKit/BoundClick.swift) 对普通单击检查原输入框焦点、单选项或标签的选中状态、开关的二态反转、展开状态的反转。登记过的草稿按钮要求同一表单多一次保存、全部可见值与新存档逐字节一致、提交数不变。其他区域刷新不能证明这些结果。带表单约束的操作继续用原有整组核验。
