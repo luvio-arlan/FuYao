@@ -32,17 +32,45 @@ enum WindowWords {
 
     /// 字和画面来自同一次拍摄，位置才对得上。画面留原始清晰度，放大时用。
     @MainActor
-    static func sight(_ anchor: Actuator.Window) async throws -> (words: [Word], frame: WindowCapture.Frame) {
+    static func sight(_ anchor: Actuator.Window, numbered: Bool = false) async throws -> (words: [Word], frame: WindowCapture.Frame) {
         guard let frame = try await WindowCapture.read(anchor, maxSide: 2880) else {
             throw Brain.Refusal(text: L("请检查录屏权限，并让目标窗口完整显示。", "Check Screen Recording access and keep the window visible."))
         }
         let work = Task.detached(priority: .userInitiated) {
-            try words(frame, excluding: frame.exclusions)
+            var lines = try words(frame, excluding: frame.exclusions)
+            if numbered, !lines.isEmpty {
+                let proof = try layout(frame)
+                for i in lines.indices { lines[i].layout = proof }
+            }
+            return lines
         }
         let result = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
         try Task.checkCancellation()
         guard frame.current(in: anchor) else { throw AX.Failure.changed }
         return (result, frame)
+    }
+
+    /// Ephemeral fingerprints of the entire masked window. A local
+    /// neighborhood misses a changed project header outside the crop.
+    private static func layout(_ frame: WindowCapture.Frame) throws -> VisualLayout {
+        try Task.checkCancellation()
+        let w = frame.image.width, h = frame.image.height
+        guard let camera = frame.evidence?.camera, camera.valid,
+              (2...2880).contains(w), (2...2880).contains(h),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { throw AX.Failure.changed }
+        var bytes = [UInt8](repeating: 0, count: w*h*4)
+        let field = bytes.withUnsafeMutableBytes { raw -> VisualTiles? in
+            guard let c = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                                    bytesPerRow: w*4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return nil }
+            c.draw(frame.image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            guard !Task.isCancelled else { return nil }
+            return VisualTiles(UnsafeRawBufferPointer(raw), width: w, height: h,
+                               row: w*4, channels: 4, bounds: frame.bounds)
+        }
+        try Task.checkCancellation()
+        guard let field else { throw AX.Failure.changed }
+        return VisualLayout(tiles: field, camera: camera, masks: frame.exclusions)
     }
 
     private static func request() -> VNRecognizeTextRequest {

@@ -98,12 +98,36 @@ final class VisualWordTests: XCTestCase {
     }
 
     func testWordCannotBorrowAuthorizationForAnotherLabel() {
-        let a = word()
-        let params = ["origin":"model", "grounding":"visual"]
+        var a = word()
+        let params = ["origin":"user", "grounding":"visual"]
+        XCTAssertFalse(a.authorized(label: a.text, params: params))
+        a.layout = layout()
         XCTAssertTrue(a.authorized(label: a.text, params: params))
+        XCTAssertFalse(a.authorized(label: a.text, params: ["origin":"model", "grounding":"visual"]))
         XCTAssertFalse(a.authorized(label: "保存", params: params))
         XCTAssertFalse(a.authorized(label: nil, params: params))
         XCTAssertFalse(a.authorized(label: a.text, params: ["grounding":"blind"]))
         XCTAssertFalse(a.authorized(label: a.text, params: params.merging(["button":"right"]) { _, v in v }))
+    }
+
+    private func layout(pixel: Int? = nil, focus: UInt64 = 1, masks: [CGRect] = []) -> VisualLayout {
+        var pixels = [UInt8](repeating: 0, count: 840*630)
+        if let pixel { pixels[pixel] = 1 }
+        let tiles = pixels.withUnsafeBytes {
+            VisualTiles($0, width: 840, height: 630, row: 840, channels: 1, bounds: window)!
+        }
+        let sample = SceneSample(frameId: 1, capturedAt: 100, instance: 1, focusEpoch: focus, maskRev: 1, windowId: "A")
+        return VisualLayout(tiles: tiles, camera: sample, masks: masks)
+    }
+
+    func testExplicitNumberCannotFollowIdenticalTextToAnotherRecord() {
+        var a = word(), b = word()
+        a.layout = layout()
+        b.layout = layout()
+        XCTAssertTrue(a.present(at: point, among: [b], window: 8, bounds: window, masks: []))
+        for state in [nil, layout(pixel: 12), layout(pixel: 110*840+142), layout(focus: 2), layout(masks: [box])] {
+            b.layout = state
+            XCTAssertFalse(a.present(at: point, among: [b], window: 8, bounds: window, masks: []))
+        }
     }
 }

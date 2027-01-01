@@ -174,7 +174,7 @@ def build(tmp):
     src = ROOT / "apps/macos/Sources/FuYaoKit"
     binary = Path(tmp) / "reader"
     subprocess.run(["swiftc", "-O", "-swift-version", "6", "-parse-as-library",
-                    src / "ScreenGeometry.swift", src / "VisualWord.swift",
+                    src / "ScreenGeometry.swift", src / "VisualTiles.swift", src / "VisualWord.swift",
                     ROOT / "scripts/visual_check/Read.swift", "-o", binary], check=True)
     return binary
 

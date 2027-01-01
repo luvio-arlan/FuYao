@@ -260,7 +260,7 @@ extension TaskEngine {
                 let index = try await self.index(window)
                 let fields = index.items.filter(\.editable)
                 if mode == .words {
-                    let words = try await WindowWords.read(window)
+                    let words = try await WindowWords.sight(window, numbered: true).words
                     let list = words.map { ControlGuide.Item(title: $0.text, rect: $0.rect, field: false, element: nil, word: $0) }
                     try showNumbers(list, in: window)
                 } else if mode == .nextField || mode == .previousField {
@@ -478,7 +478,7 @@ extension TaskEngine {
         let picked = page[n - 1]
         clearNumbers()
         if let word = picked.word {
-            guard let sample = state.sample, state.selection == .activate, interaction == .auto,
+            guard let sample = state.sample, word.layout != nil, state.selection == .activate, interaction == .auto,
                   let bounds = AX.frame(window.window),
                   word.present(at: word.center, among: state.items.compactMap(\.word),
                                window: word.id, bounds: bounds, masks: []) else {

@@ -32,6 +32,13 @@ extension SceneSample {
     }
 }
 
+extension VisualLayout {
+    init(tiles: VisualTiles, camera: SceneSample, masks: [CGRect]) {
+        self.init(tiles: tiles, instance: camera.instance, focusEpoch: camera.focusEpoch,
+                  windowId: camera.windowId, maskRev: camera.maskRev, masks: masks)
+    }
+}
+
 /// Local association only. A second image can have the exact same clock
 /// reading, and an enriched observation can predate the actual exposure.
 struct VisualEvidence: Sendable {

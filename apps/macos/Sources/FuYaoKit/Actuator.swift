@@ -355,7 +355,7 @@ public final class Actuator {
                   try await front(window.window, pid) else { throw AX.Failure.changed }
             let due = cue(d.actionId, .press, word.rect, word.text)
             try await arrive(due)
-            let (now, frame) = try await WindowWords.sight(window)
+            let (now, frame) = try await WindowWords.sight(window, numbered: true)
             try Task.checkCancellation()
             guard word.present(at: word.center, among: now, window: frame.id,
                                bounds: frame.bounds, masks: frame.exclusions),

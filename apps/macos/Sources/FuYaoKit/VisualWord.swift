@@ -1,5 +1,15 @@
 import Foundation
 
+/// Only explicit numbered choices carry this local evidence. A second
+/// capture may have a different timestamp but must have the same context.
+struct VisualLayout: Sendable, Equatable {
+    let tiles: VisualTiles
+    let instance, focusEpoch: UInt64
+    let windowId: String
+    let maskRev: UInt32
+    let masks: [CGRect]
+}
+
 /// A recognized text box in top-left screen points. Synthetic discovery
 /// probes have no recognition confidence and can never witness a tap.
 struct VisualWord: Sendable, Equatable {
@@ -7,6 +17,7 @@ struct VisualWord: Sendable, Equatable {
     let rect: CGRect
     let id: UInt32
     var confidence: Float = 0
+    var layout: VisualLayout?
 
     var center: CGPoint { CGPoint(x: rect.midX, y: rect.midY) }
 
@@ -16,7 +27,8 @@ struct VisualWord: Sendable, Equatable {
     }
 
     func authorized(label: String?, params: [String: String]) -> Bool {
-        id != 0 && params["grounding"] == "visual" && Self.singleTap(params)
+        id != 0 && layout != nil && params["origin"] == "user"
+            && params["grounding"] == "visual" && Self.singleTap(params)
             && label?.utf8.elementsEqual(text.utf8) == true
     }
 
@@ -65,7 +77,7 @@ struct VisualWord: Sendable, Equatable {
         for word in words {
             guard word.id == window, word.rect.isUsable else { return false }
             if !word.rect.intersects(footprint) { continue }
-            guard !found, matches(word), word.usable(in: bounds, avoiding: masks),
+            guard !found, matches(word), layout == word.layout, word.usable(in: bounds, avoiding: masks),
                   word.rect.encloses(footprint) else { return false }
             found = true
         }
