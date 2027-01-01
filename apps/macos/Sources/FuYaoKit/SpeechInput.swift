@@ -34,14 +34,14 @@ struct InputTimeline: Sendable {
     // AVAudioEngine timestamps identify gaps that do not appear as
     // dropped AsyncStream elements. Never join two fragments into a command.
     func continuous(at time: AVAudioTime, frames: AVAudioFrameCount, rate: Double) -> Bool {
-        state.withLock {
+        state.withLock { clock in
             guard time.isSampleTimeValid, time.sampleRate == rate else {
-                $0.expectedSample = nil
+                clock.expectedSample = nil
                 return true
             }
             let sample = Double(time.sampleTime)
-            defer { $0.expectedSample = sample + Double(frames) }
-            guard let expected = $0.expectedSample else { return true }
+            defer { clock.expectedSample = sample + Double(frames) }
+            guard let expected = clock.expectedSample else { return true }
             return abs(sample - expected) <= max(1, rate * 0.002)
         }
     }
@@ -201,12 +201,16 @@ extension Dictation {
         guard frames.isFinite, frames > 0, frames < Double(UInt32.max) - 16,
               let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames) + 16)
         else { throw Failure.unavailable }
-        var fed = false
+        // The converter may request input several times for one output buffer.
+        let pending = OSAllocatedUnfairLock(initialState: true)
         var error: NSError?
         let result = conv.convert(to: out, error: &error) { _, status in
-            status.pointee = fed ? .noDataNow : .haveData
-            defer { fed = true }
-            return fed ? nil : buf
+            let first = pending.withLock { available in
+                defer { available = false }
+                return available
+            }
+            status.pointee = first ? .haveData : .noDataNow
+            return first ? buf : nil
         }
         guard result != .error, error == nil else { throw Failure.unavailable }
         // A resampler can consume a small priming buffer without producing output.

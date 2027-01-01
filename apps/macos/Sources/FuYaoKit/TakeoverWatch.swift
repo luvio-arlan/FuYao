@@ -73,12 +73,12 @@ public final class TakeoverWatch: Sendable {
         defer { CFMachPortInvalidate(tap) }
         guard let source = CFMachPortCreateRunLoopSource(nil,tap,0) else { return }
         let loop = CFRunLoopGetCurrent()
-        CFRunLoopAddSource(loop,source,kCFRunLoopDefaultMode)
+        CFRunLoopAddSource(loop, source, .defaultMode)
         withExtendedLifetime(events) {
             while active.withLock({ $0 }) {
-                if CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.25,true) == .finished { break }
+                if CFRunLoopRunInMode(.defaultMode, 0.25, true) == .finished { break }
             }
-            CFRunLoopRemoveSource(loop,source,kCFRunLoopDefaultMode)
+            CFRunLoopRemoveSource(loop, source, .defaultMode)
         }
     }
 }

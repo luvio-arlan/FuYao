@@ -47,13 +47,28 @@ final class AudioTapTests: XCTestCase {
         var count = 0
         for await input in stream {
             count += 1
+            #if compiler(>=6.4)
             if #available(macOS 27, *) {
                 XCTAssertEqual(input.bufferDuration.seconds, duration, accuracy: 1.0 / 16_000)
-            } else {
-                XCTAssertEqual(Double(input.buffer.frameLength) / 16_000, duration)
+                continue
             }
+            #endif
+            XCTAssertEqual(Double(input.buffer.frameLength) / 16_000, duration)
         }
         XCTAssertEqual(count, 1)
+    }
+
+    func testSampleClockUsesThePreviousPacketSizeAndResetsOnMissingTime() {
+        let timeline = InputTimeline()
+        func accept(_ offset: Int64, frames: AVAudioFrameCount) -> Bool {
+            timeline.continuous(at: AVAudioTime(sampleTime: offset, atRate: Self.rate), frames: frames, rate: Self.rate)
+        }
+        XCTAssertTrue(accept(120, frames: 480))
+        XCTAssertTrue(accept(600, frames: 960))
+        XCTAssertFalse(accept(1_800, frames: 480))
+        XCTAssertTrue(timeline.continuous(at: AVAudioTime(hostTime: 1), frames: 240, rate: Self.rate))
+        XCTAssertTrue(accept(8_000, frames: 240))
+        XCTAssertFalse(accept(8_000, frames: 240))
     }
 
     func testAStalledInterfaceAlsoStopsEvenIfTheAnalyzerNeverDropsAPacket() throws {
