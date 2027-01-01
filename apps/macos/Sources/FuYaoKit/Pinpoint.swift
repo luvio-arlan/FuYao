@@ -13,14 +13,50 @@ extension TaskEngine {
         return CGPoint(x: window.minX + window.width * share.x, y: window.minY + window.height * share.y)
     }
 
-    func pinpoint(_ x: Double, _ y: Double, note: String, in window: CGRect, _ shot: Scan.Shot) async throws -> Aim? {
+    func checkVisual(_ anchor: Actuator.Window, _ rect: CGRect, _ shot: Scan.Shot,
+                     _ frame: WindowCapture.Frame?) throws {
+        try Task.checkCancellation()
+        guard let sample = shot.sample, seenShot?.sample == sample, anchor.app == actuator.workingApp,
+              anchor.matches(shot), LiveScene.current(sample) else { throw AX.Failure.changed }
+        if let frame {
+            guard let token = frame.evidence?.token, seenFrame?.evidence?.token == token,
+                  frame.bounds == rect, frame.matches(shot, in: anchor),
+                  seenWords.allSatisfy({ $0.id == frame.id }) else { throw AX.Failure.changed }
+        } else {
+            guard seenFrame == nil, seenWords.isEmpty, basis?.pictured != true, !DesktopSession.unavailable,
+                  anchor.current(), AX.frame(anchor.window) == rect else { throw AX.Failure.changed }
+        }
+    }
+
+    func pinpoint(_ x: Double, _ y: Double, note: String, in window: CGRect, _ shot: Scan.Shot,
+                  anchor: Actuator.Window) async throws -> Aim? {
+        let frame = seenFrame
+        let check: @MainActor () throws -> Void = { try self.checkVisual(anchor, window, shot, frame) }
+        return try await locate(x, y, note: note, in: window, shot, frame: frame,
+                                words: seenWords, check: check) { _, _, marks, image, profile in
+            let question = self.about(note, marks)
+            guard let answer = try await self.sideQuestion(question, image, profile, chart: false, check: check)
+            else { return nil }
+            return Glance.read(answer)
+        }
+    }
+
+    /// The geometry exercise supplies its own artificial board and answerer.
+    /// Only pinpoint() connects this calculation to a live window.
+    func locate(_ x: Double, _ y: Double, note: String, in window: CGRect, _ shot: Scan.Shot,
+                frame: WindowCapture.Frame?, words: [WindowWords.Word],
+                check: @MainActor () throws -> Void,
+                ask: @MainActor (String, CGRect, [Eyes.Mark], Data, ModelProfile) async throws -> Glance?) async throws -> Aim? {
+        try check()
         let p = models.active, sight = p?.sight
         let guess = placed(x, y, in: window)
-        let frame = seenFrame.flatMap { $0.bounds == window ? $0 : nil }, words = seenWords
         let all: [Eyes.Mark]
-        if let frame, let kept = seenMarks, kept.at == frame.taken { all = kept.list } else {
+        if let token = frame?.evidence?.token, let kept = seenMarks, kept.token == token {
+            all = kept.list
+        } else {
             all = await Task.detached(priority: .userInitiated) { Eyes.marks(shot, words, frame, in: window) }.value
-            if let frame { seenMarks = (frame.taken, all) }
+            try check()
+            if let token = frame?.evidence?.token { seenMarks = (token, all) }
         }
         if let m = Eyes.named(note, all, near: guess, reach: max(window.width, window.height) * 0.3) { return settle(Aim(point: m.center, mark: m), from: guess) }
         let under = Eyes.snap(guess, all)
@@ -33,13 +69,11 @@ extension TaskEngine {
             let area = Eyes.area(around: at, share: zoom, in: window)
             let here = all.filter { area.contains($0.center) }.sorted { hypot($0.center.x - at.x, $0.center.y - at.y) < hypot($1.center.x - at.x, $1.center.y - at.y) }.prefix(zoom >= 1 ? 40 : 18).map { $0 }
             let image = await Task.detached(priority: .userInitiated) { Eyes.tagged(frame.image, bounds: frame.bounds, area: area, marks: here).flatMap { Eyes.jpeg($0) } }.value
+            try check()
             guard let image else { break }
             asked += 1
-            #if DEBUG
-            let answered = if let closer { await closer(note, area, here) } else { try await glance(about(note, here), image, p) }
-            #else
-            let answered = try await glance(about(note, here), image, p)
-            #endif
+            let answered = try await ask(note, area, here, image, p)
+            try check()
             guard let said = answered else { break }
             switch said {
             case .mark(let n) where here.indices.contains(n - 1):
@@ -74,19 +108,20 @@ extension TaskEngine {
     }
 
     /// 拿内核的副本单独问一句，不进正在进行的对话。图只用已经许可过的那一张。
-    private func glance(_ text: String, _ image: Data, _ p: ModelProfile, chart: Bool = false) async throws -> Glance? {
-        guard let reply = try await sideQuestion(text, image, p, chart: chart) else { return nil }
-        return Glance.read(reply)
-    }
-
-    private func sideQuestion(_ text: String, _ image: Data, _ p: ModelProfile, chart: Bool) async throws -> String? {
+    private func sideQuestion(_ text: String, _ image: Data, _ p: ModelProfile, chart: Bool,
+                              check: (@MainActor () throws -> Void)? = nil) async throws -> String? {
+        guard chart || check != nil else { throw AX.Failure.changed }
+        try check?()
         let b = brain.fork(), begun = Ledger.now
         do {
             try b.call("glance", ["text": text, "images": [image.base64EncodedString()], "chart": chart])
             let r = try b.call("request")
             guard let body = r["body"] as? String else { return nil }
             let ticket = try modelTransmission(p, request: r)
-            let stream = try await models.response(p, request: r, body: Data(body.utf8), refresh: false) { n in try ticket?.dispatch(self, bytes: n) }
+            let stream = try await models.response(p, request: r, body: Data(body.utf8), refresh: false) { n in
+                try check?()
+                try ticket?.dispatch(self, bytes: n)
+            }
             var out = "", status = 200
             func add(_ list: [[String: Any]]) { for e in list where e["type"] as? String == "text" { out += e["text"] as? String ?? "" } }
             for try await piece in stream {

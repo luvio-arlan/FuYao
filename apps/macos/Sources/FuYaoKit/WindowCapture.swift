@@ -4,22 +4,10 @@ import ScreenCaptureKit
 /// Only capture the one window that was read through Accessibility. If two windows
 /// of the same application look alike, an absent capture is safer than a guess.
 enum WindowCapture {
-    struct Candidate: Equatable, Sendable {
-        let pid: pid_t, frame: CGRect, title: String, layer: Int
-    }
+    typealias Candidate = CaptureCandidate
 
     static func match(_ candidates: [Candidate], pid: pid_t, frame: CGRect, title: String) -> Int? {
-        guard frame.isUsable else { return nil }
-        let near = candidates.indices.filter { i in
-            let c = candidates[i], r = c.frame
-            return c.pid == pid && c.layer == 0 && r.isUsable &&
-                abs(r.minX - frame.minX) <= 2 && abs(r.minY - frame.minY) <= 2 &&
-                abs(r.width - frame.width) <= 2 && abs(r.height - frame.height) <= 2 &&
-                (title.isEmpty || c.title.isEmpty || c.title == title)
-        }
-        let exact = near.filter { !title.isEmpty && candidates[$0].title == title }
-        if exact.count == 1 { return exact[0] }
-        return near.count == 1 ? near[0] : nil
+        Candidate.match(candidates, pid: pid, frame: frame, title: title)
     }
 
     struct Frame: @unchecked Sendable {
@@ -27,6 +15,35 @@ enum WindowCapture {
         let id: CGWindowID
         var exclusions: [CGRect] = []
         var taken = Ledger.now
+        var evidence: VisualEvidence?
+        var owner: Actuator.Window?
+
+        @MainActor
+        func current(in anchor: Actuator.Window) -> Bool {
+            guard let evidence, let owner, !Task.isCancelled, !DesktopSession.unavailable,
+                  owner.app == anchor.app, CFEqual(owner.window, anchor.window), owner.identity == anchor.identity,
+                  anchor.current(), AX.frame(anchor.window) == bounds, evidence.window == id,
+                  evidence.rect == bounds, LiveScene.recheck(evidence.camera, pid: anchor.pid)
+            else { return false }
+            return evidence.fresh(now: Ledger.now, allowed: WindowCapture.allowed)
+        }
+
+        @MainActor
+        func attached(to shot: Scan.Shot, in anchor: Actuator.Window) -> Self? {
+            guard !shot.partial, let sample = shot.sample, shot.frames.first == bounds, anchor.matches(shot),
+                  let linked = evidence?.attach(sample), current(in: anchor) else { return nil }
+            var attached = self
+            attached.evidence = linked
+            return attached
+        }
+
+        @MainActor
+        func matches(_ shot: Scan.Shot, in anchor: Actuator.Window) -> Bool {
+            guard !shot.partial, let sample = shot.sample, shot.frames.first == bounds,
+                  anchor.matches(shot), current(in: anchor)
+            else { return false }
+            return evidence?.accepts(sample, window: id, rect: bounds, now: Ledger.now, allowed: true) == true
+        }
     }
 
     /// 系统允许截窗口。检查脚本每次都用新副本，一截屏系统就会再问用户一遍，所以平时让它关着。
@@ -40,7 +57,7 @@ enum WindowCapture {
     @MainActor
     static func read(_ target: Actuator.Window, maxSide: CGFloat = 1440) async throws -> Frame? {
         try Task.checkCancellation()
-        guard !DesktopSession.unavailable, allowed, target.current(),
+        guard !DesktopSession.unavailable, allowed, target.current(), maxSide.isFinite, (1...8192).contains(maxSide),
               let bounds = AX.frame(target.window), bounds.isUsable,
               let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
               !Task.isCancelled, target.current() else { return nil }
@@ -59,30 +76,37 @@ enum WindowCapture {
 
         // A conversation may be seconds old. Bracket the actual capture
         // with fresh AX scans. An incomplete or moving mask invalidates it.
-        func protection() async throws -> Protection {
+        func protection() async throws -> (Protection, SceneSample) {
             let shot = await Scan.capture(target.pid)
             try Task.checkCancellation()
-            guard !DesktopSession.unavailable, target.current(), target.matches(shot),
+            guard !DesktopSession.unavailable, allowed, target.current(), target.matches(shot),
+                  let sample = shot.sample, LiveScene.current(sample),
                   AX.frame(target.window) == bounds else { throw AX.Failure.changed }
             guard let p = Protection(shot, bounds) else {
                 throw Brain.Refusal(text: L("没法确定密码框在哪里，这张图就没有用。", "Skipped this image because protected fields couldn’t be located reliably."))
             }
-            return p
+            return (p, sample)
         }
 
-        let before = try await protection()
-        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        let (before, camera) = try await protection()
+        let taken = Ledger.now
+        guard let evidence = VisualEvidence(camera: camera, window: window.windowID, rect: bounds, at: taken),
+              let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         else { return nil }
         try Task.checkCancellation()
-        guard try await protection() == before else { throw AX.Failure.changed }
-        let original = Frame(image: image, bounds: bounds, id: window.windowID)
+        let (after, end) = try await protection()
+        guard after == before, camera.sameContext(as: end) else { throw AX.Failure.changed }
+        let original = Frame(image: image, bounds: bounds, id: window.windowID,
+                             taken: taken, evidence: evidence, owner: target)
+        guard original.current(in: target) else { throw AX.Failure.changed }
         if before.areas.isEmpty { return original }
         let masked = await Task.detached(priority: .userInitiated) { () -> Frame? in
             guard let image = before.redacted(original.image) else { return nil }
-            return Frame(image: image, bounds: original.bounds, id: original.id, exclusions: before.areas)
+            return Frame(image: image, bounds: original.bounds, id: original.id, exclusions: before.areas,
+                         taken: original.taken, evidence: original.evidence, owner: original.owner)
         }.value
         try Task.checkCancellation()
-        guard !DesktopSession.unavailable, target.current(), AX.frame(target.window) == bounds else { throw AX.Failure.changed }
+        guard original.current(in: target) else { throw AX.Failure.changed }
         return masked
     }
 

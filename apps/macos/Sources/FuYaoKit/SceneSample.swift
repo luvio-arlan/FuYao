@@ -64,6 +64,17 @@ struct SceneClock<Focus: Equatable> {
         last?.instance == s.instance && last?.window == s.windowId && epoch == s.focusEpoch
     }
 
+    /// Losing the live focus signal also ends continuity. A stale
+    /// asynchronous reader must never invalidate another scene's epoch.
+    mutating func recheck(_ sample: SceneSample, focus: Focus?) -> Bool {
+        guard current(sample) else { return false }
+        guard let focus, let last, last.focus == focus else {
+            invalidate()
+            return false
+        }
+        return true
+    }
+
     mutating func enrich(_ s: SceneSample) -> SceneSample? {
         guard current(s) else { return nil }
         frame += 1

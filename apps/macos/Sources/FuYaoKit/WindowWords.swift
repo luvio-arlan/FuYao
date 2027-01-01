@@ -50,7 +50,7 @@ enum WindowWords {
         }
         let result = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
         try Task.checkCancellation()
-        guard !DesktopSession.unavailable, anchor.current(), AX.frame(anchor.window) == frame.bounds else { throw AX.Failure.changed }
+        guard frame.current(in: anchor) else { throw AX.Failure.changed }
         return (result, frame)
     }
 

@@ -284,14 +284,21 @@ extension TaskEngine {
         }
         /// 刚才变了的地方另给一张放大的，小字和小图标才看得清。
         func closeup() async -> [String] {
-            defer { shownFrame = seenFrame }
-            guard p.watches == true || p.local, let old = shownFrame, let new = seenFrame, old.taken != new.taken, old.bounds == new.bounds else { return [] }
-            return await Task.detached(priority: .userInitiated) { () -> [String] in
+            let previous = shownFrame
+            shownFrame = seenFrame
+            guard p.watches == true || p.local, let old = previous, let new = seenFrame,
+                  let prior = old.evidence, let now = new.evidence, prior.token != now.token,
+                  prior.sameWindow(as: now), let app = actuator.workingApp, let anchor = Actuator.Window(app),
+                  let shot = seenShot, new.matches(shot, in: anchor) else { return [] }
+            let result = await Task.detached(priority: .userInitiated) { () -> [String] in
                 guard let r = Eyes.changed(old.image, new.image, bounds: new.bounds) else { return [] }
                 let area = Eyes.area(around: CGPoint(x: r.midX, y: r.midY), share: max(r.width / new.bounds.width, r.height / new.bounds.height, 0.2) + 0.06, in: new.bounds)
                 guard let crop = Eyes.cut(new.image, new.bounds, area) else { return [] }
                 return Eyes.jpeg(Eyes.scaled(crop, side: 1000), quality: 0.76).map { [$0.base64EncodedString()] } ?? []
             }.value
+            guard seenFrame?.evidence?.token == now.token, seenShot?.sample == shot.sample,
+                  app == actuator.workingApp, new.matches(shot, in: anchor) else { return [] }
+            return result
         }
         let first = await peek()
         shownFrame = first.isEmpty ? nil : seenFrame
@@ -932,13 +939,14 @@ extension TaskEngine {
             ledger.log("screen_words_failed", ["why": String(describing: error)])
             return nil
         }
-        guard !words.isEmpty, app == actuator.workingApp, window.matches(shot) else { return nil }
+        guard !words.isEmpty, app == actuator.workingApp, window.matches(shot),
+              frame.current(in: window) else { return nil }
         // 认出字的地方，再按位置问一次有没有没挂进控件树的输入框和按钮。
         var full = shot
         let left = poor ? words : words.filter { !shot.explains($0) }
         let hits = await Scan.ask(shot.pid, at: left, known: shot.refs)
         try Task.checkCancellation()
-        guard app == actuator.workingApp, window.matches(shot) else { return nil }
+        guard app == actuator.workingApp, window.matches(shot), frame.current(in: window) else { return nil }
         let rest = Scan.adopt(hits, into: &full, words: left)
         if !poor {
             let short = full.elements.count > shot.elements.count || rest.count >= max(3, words.count / 8)
@@ -950,27 +958,34 @@ extension TaskEngine {
         guard let original = full.sample, let extended = LiveScene.enrich(original) else { throw AX.Failure.changed }
         full.sample = extended
         let prepared = try await PreparedScene.prepare(full, words: rest)
+        try Task.checkCancellation()
+        guard app == actuator.workingApp, let linked = frame.attached(to: full, in: window),
+              fork != nil || seenShot?.sample == original else { throw AX.Failure.changed }
         let last = try (fork ?? brain).observe(prepared.frame)
         guard fork == nil else { ahead.painted = true; return last }
         actuator.painted = shot.pid
-        (seenShot, seenWords, onScreen, seenFrame) = (full, rest, prepared.names, frame)
+        (seenShot, seenWords, onScreen, seenFrame) = (full, rest, prepared.names, linked)
         ledger.log("screen_words", ["count": rest.count, "controls": full.elements.count - shot.elements.count])
         return last
     }
 
     /// 窗口的一张图。只在模型明说看不清、用户又给了录屏权限时才拍。
     private func picture(_ p: ModelProfile) async -> String? {
-        guard p.vision, let app = actuator.workingApp, let anchor = Actuator.Window(app),
-              let shot = seenShot, !shot.partial, anchor.matches(shot) else { return nil }
+        guard p.vision, WindowCapture.allowed, let app = actuator.workingApp, let anchor = Actuator.Window(app),
+              let shot = seenShot, let sample = shot.sample, !shot.partial, anchor.matches(shot) else { return nil }
         // 刚认过字的那张还新鲜就用它，文字里的位置和画面里的位置出自同一帧。
-        let recent = seenFrame.flatMap { Ledger.now - $0.taken < 2500 && AX.frame(anchor.window) == $0.bounds ? $0 : nil }
-        let captured: WindowCapture.Frame?
-        if let recent { captured = recent } else { captured = try? await WindowCapture.read(anchor, maxSide: 2880) }
-        guard let frame = captured else { return nil }
+        let frame: WindowCapture.Frame
+        if let recent = seenFrame, recent.matches(shot, in: anchor) {
+            frame = recent
+        } else {
+            seenFrame = nil
+            guard seenWords.isEmpty, let raw = try? await WindowCapture.read(anchor, maxSide: 2880),
+                  let linked = raw.attached(to: shot, in: anchor) else { return nil }
+            frame = linked
+        }
         let data = await Task.detached(priority: .userInitiated) { Eyes.jpeg(Eyes.scaled(frame.image, side: 1280), quality: 0.76) }.value
-        guard !Task.isCancelled, !DesktopSession.unavailable, anchor.current(),
-              app == actuator.workingApp, let current = seenShot, anchor.matches(current),
-              AX.frame(anchor.window) == frame.bounds, let data else { return nil }
+        guard app == actuator.workingApp, let current = seenShot, current.sample == sample,
+              frame.matches(current, in: anchor), let data else { return nil }
         seenFrame = frame
         if !p.local { nextImage = data }
         return data.base64EncodedString()
@@ -1134,10 +1149,20 @@ extension TaskEngine {
     }
 
     /// 放大核对要用眼前的画面，不用上一页的。模型本来就没看过画面的，不另外拍。
-    private func freshen(_ window: Actuator.Window, _ f: CGRect) async {
-        guard basis?.pictured == true, WindowCapture.allowed,
-              seenFrame.map({ $0.bounds != f || Ledger.now - $0.taken > 2500 }) ?? true else { return }
-        if let now = try? await WindowCapture.read(window, maxSide: 2880), window.current() { seenFrame = now }
+    private func freshen(_ window: Actuator.Window, _ f: CGRect, _ shot: Scan.Shot) async throws {
+        try Task.checkCancellation()
+        guard let sample = shot.sample, seenShot?.sample == sample, window.matches(shot),
+              window.app == actuator.workingApp else { throw AX.Failure.changed }
+        if let recent = seenFrame, recent.bounds == f, recent.matches(shot, in: window) { return }
+        // Retire the old image *before* an await. If OCR was attached, only
+        // a new joint scan can replace it. Never mix those words with new pixels.
+        seenFrame = nil
+        guard seenWords.isEmpty else { throw AX.Failure.changed }
+        guard basis?.pictured == true else { return }
+        guard WindowCapture.allowed, let raw = try await WindowCapture.read(window, maxSide: 2880),
+              seenShot?.sample == sample, window.app == actuator.workingApp, raw.bounds == f,
+              let fresh = raw.attached(to: shot, in: window) else { throw AX.Failure.changed }
+        seenFrame = fresh
     }
 
     /// 看完到动手之间，界面常常自己会变：来了条消息，列表刷新了，用户点了别处。
@@ -1319,7 +1344,9 @@ extension TaskEngine {
     /// 点画面上认出来的字。动手前重读一遍画面，字还在原处才点。
     private func clickWord(_ b: Bound, _ index: Int, _ end: Actuator.End?, in app: NSRunningApplication, _ no: (String) -> Done) async throws -> Done {
         guard b.verb == "click" else { return no(L("这只是画面上的字，只能点，不能输入", "This is only text on screen. It can be clicked, not typed into.")) }
-        guard seenWords.indices.contains(index), let window = Actuator.Window(app), let shot = seenShot, window.matches(shot) else { throw AX.Failure.changed }
+        guard seenWords.indices.contains(index), let window = Actuator.Window(app), let shot = seenShot,
+              let frame = seenFrame, frame.matches(shot, in: window),
+              seenWords[index].id == frame.id else { throw AX.Failure.changed }
         let word = seenWords[index]
         let target = Target(kind: "point", ref: "word-\(index + 1)", label: word.text, appId: app.bundleIdentifier)
         let id = propose("click", target: target, params: b.params.merging(["origin": "model"]) { a, _ in a },
@@ -1341,9 +1368,11 @@ extension TaskEngine {
         let (kx, ky) = b.verb == "scroll" ? ("x", "y") : ("to_x", "to_y")
         guard let x = Double(b.params[kx] ?? ""), let y = Double(b.params[ky] ?? "") else { return nil }
         let name = b.params["onto_name"] ?? ""
-        await freshen(window, f)
-        let p = name.isEmpty ? placed(x, y, in: f) : try await pinpoint(x, y, note: name, in: f, shot)?.point
-        guard let p, f.contains(p), window.matches(shot), AX.frame(window.window) == f else { return nil }
+        try await freshen(window, f, shot)
+        let image = seenFrame
+        let p = name.isEmpty ? placed(x, y, in: f) : try await pinpoint(x, y, note: name, in: f, shot, anchor: window)?.point
+        try checkVisual(window, f, shot, image)
+        guard let p, f.contains(p) else { return nil }
         return .init(point: p)
     }
 
@@ -1353,17 +1382,18 @@ extension TaskEngine {
         guard let x = Double(b.params["x"] ?? ""), let y = Double(b.params["y"] ?? "") else { return no(L("没有说清楚要点哪里", "The click location is missing.")) }
         guard let window = Actuator.Window(app), var shot = seenShot, window.matches(shot), let f = AX.frame(window.window) else { throw AX.Failure.changed }
         let note = b.params["note"] ?? ""
-        await freshen(window, f)
-        guard let aim = try await pinpoint(x, y, note: note, in: f, shot) else {
+        try await freshen(window, f, shot)
+        let image = seenFrame
+        guard let aim = try await pinpoint(x, y, note: note, in: f, shot, anchor: window) else {
             return no(L("画面里没有找到「\(note)」。先看新的画面，确认它在哪里，或者换个办法", "“\(note)” isn’t in the window. Look at the new image first, or try another way."))
         }
-        guard window.matches(shot), AX.frame(window.window) == f else { throw AX.Failure.changed }
+        try checkVisual(window, f, shot, image)
         let p = aim.point
         let near = aim.mark.flatMap { m in m.kind == .word ? seenWords.first { $0.rect == m.rect } : nil }
             ?? (aim.mark == nil ? seenWords.filter { $0.rect.insetBy(dx: -6, dy: -6).contains(p) }.min { $0.rect.width < $1.rect.width } : nil)
         let probe = WindowWords.Word(text: near?.text ?? note, rect: CGRect(x: p.x - 1, y: p.y - 1, width: 2, height: 2), id: near?.id ?? 0)
         let hits = await Scan.ask(shot.pid, at: [probe], known: [])
-        try Task.checkCancellation()
+        try checkVisual(window, f, shot, image)
         var params = b.params
         (params["x"], params["y"]) = (nil, nil)
         params["origin"] = "model"

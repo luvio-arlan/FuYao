@@ -272,8 +272,6 @@ public final class TaskEngine {
     let brain = Brain()
     @ObservationIgnored let ahead = Ahead()
     #if DEBUG
-    /// 测试里代替模型看放大图。
-    @ObservationIgnored var closer: ((String, CGRect, [Eyes.Mark]) async -> Glance?)?
     @ObservationIgnored var inspectModelCall: ((String, [String: Any]) -> Void)?
     #endif
     let habitFile: URL?
@@ -287,7 +285,15 @@ public final class TaskEngine {
     var talking = false
     var consentReply: CheckedContinuation<ConsentAnswer, Never>?
     var confirmItems: [String: [String]] = [:]
-    var seenShot: Scan.Shot?
+    var seenShot: Scan.Shot? {
+        didSet {
+            if seenShot == nil {
+                seenWords = []
+                seenFrame = nil
+                shownFrame = nil
+            }
+        }
+    }
     @ObservationIgnored var recentTarget: VerifiedTarget?
     @ObservationIgnored var planFinish = PlanFinish.configured
     /// 控件读不出来时，从同一个窗口的画面上认出来的字。
@@ -297,9 +303,11 @@ public final class TaskEngine {
     /// 正在回答的这一轮，模型是照着哪一眼拿的主意。
     @ObservationIgnored var basis: Basis?
     /// 那些字所在的画面，原始清晰度。
-    @ObservationIgnored var seenFrame: WindowCapture.Frame?
+    @ObservationIgnored var seenFrame: WindowCapture.Frame? {
+        didSet { if seenFrame?.evidence?.token != oldValue?.evidence?.token { seenMarks = nil } }
+    }
     /// 在那张画面上找到的候选。
-    @ObservationIgnored var seenMarks: (at: Double, list: [Eyes.Mark])?
+    @ObservationIgnored var seenMarks: (token: UUID, list: [Eyes.Mark])?
     /// 上一次给模型看的画面，用来找出哪里变了。
     @ObservationIgnored var shownFrame: WindowCapture.Frame?
     /// 这一轮里正在量或量过眼力的模型。

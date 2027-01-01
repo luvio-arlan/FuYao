@@ -94,32 +94,33 @@ final class EyesTests: XCTestCase {
         if let out = ProcessInfo.processInfo.environment["FUYAO_TAGGED"] { try Eyes.jpeg(image)?.write(to: URL(filePath: out)) }
     }
 
-    /// 一个看得不准的模型：在它看到的那张图上，估的位置带着固定比例的误差。
-    private func engine(_ b: Board, blur: Double, _ g: SeededGenerator, tags: Bool = true) -> (TaskEngine, (CGPoint, CGRect) -> CGPoint) {
+    private typealias Answer = @MainActor (String, CGRect, [Eyes.Mark], Data, ModelProfile) async throws -> Glance?
+
+    /// 一个看得不准的模型，在它看到的那张图上，估的位置带着固定比例的误差。
+    private func engine(_ b: Board, blur: Double, _ g: SeededGenerator, tags: Bool = true) -> (TaskEngine, (CGPoint, CGRect) -> CGPoint, Answer) {
         let e = TaskEngine(support: nil), box = Box(g)
         e.models.put(.init(id: "eye", name: "看图", dialect: .chat, baseUrl: "http://127.0.0.1:9/v1", model: "eye", vision: true, added: true))
-        (e.seenShot, e.seenWords, e.seenFrame) = (b.shot, b.words, b.frame)
         func sees(_ t: CGPoint, _ area: CGRect) -> CGPoint {
             CGPoint(x: t.x + box.normal() * blur * area.width, y: t.y + box.normal() * blur * area.height)
         }
-        e.closer = { note, area, marks in
+        let answer: Answer = { note, area, marks, _, _ in
             guard let t = b.icons.first(where: { $0.name == note })?.center, area.contains(t) else { return .absent }
             let p = sees(t, area)
             if tags, let i = marks.indices.min(by: { hypot(marks[$0].center.x - p.x, marks[$0].center.y - p.y) < hypot(marks[$1].center.x - p.x, marks[$1].center.y - p.y) }) { return .mark(i + 1) }
             return .spot(CGPoint(x: (p.x - area.minX) / area.width * 1000, y: (p.y - area.minY) / area.height * 1000))
         }
-        return (e, sees)
+        return (e, sees, answer)
     }
 
     func testABlurryModelStillLandsOnTheRightIcon() async throws {
         let b = Board(dark: true)
         for blur in [0.01, 0.02, 0.03] {
-            let (e, sees) = engine(b, blur: blur, SeededGenerator(seed: 11), tags: false)
+            let (e, sees, answer) = engine(b, blur: blur, SeededGenerator(seed: 11), tags: false)
             var (direct, aimed, calls, n) = (0, 0, 0, 0)
             for i in b.icons {
                 let g = sees(i.center, b.bounds), hit = CGRect(x: i.center.x - 11, y: i.center.y - 11, width: 22, height: 22)
                 if hit.contains(g) { direct += 1 }
-                let a = try await e.pinpoint(min(1000, max(0, (g.x - b.bounds.minX) / b.bounds.width * 1000)), min(1000, max(0, (g.y - b.bounds.minY) / b.bounds.height * 1000)), note: i.name, in: b.bounds, b.shot)
+                let a = try await e.locate(min(1000, max(0, (g.x - b.bounds.minX) / b.bounds.width * 1000)), min(1000, max(0, (g.y - b.bounds.minY) / b.bounds.height * 1000)), note: i.name, in: b.bounds, b.shot, frame: b.frame, words: b.words, check: {}, ask: answer)
                 if let a { calls += a.asked; if hit.contains(a.point) { aimed += 1 } }
                 n += 1
             }
@@ -130,13 +131,31 @@ final class EyesTests: XCTestCase {
     }
 
     func testSomethingThatIsNotThereIsNotClicked() async throws {
-        let b = Board(dark: false), (e, _) = engine(b, blur: 0.01, SeededGenerator(seed: 2))
-        let a = try await e.pinpoint(500, 500, note: "并不存在的按钮", in: b.bounds, b.shot)
+        let b = Board(dark: false), (e, _, answer) = engine(b, blur: 0.01, SeededGenerator(seed: 2))
+        let a = try await e.locate(500, 500, note: "并不存在的按钮", in: b.bounds, b.shot, frame: b.frame, words: b.words, check: {}, ask: answer)
         XCTAssertNil(a)
         // 名字独一份的字，一次都不用问。
-        let w = try await e.pinpoint(330, 260, note: "歌曲名字第1首", in: b.bounds, b.shot)
+        let w = try await e.locate(330, 260, note: "歌曲名字第1首", in: b.bounds, b.shot, frame: b.frame, words: b.words, check: {}, ask: answer)
         XCTAssertEqual(w?.asked, 0)
         XCTAssertEqual(w?.point, CGPoint(x: b.words[1].rect.midX, y: b.words[1].rect.midY))
+    }
+
+    func testRetiringTheImageWhileZoomIsPendingDiscardsTheAnswer() async throws {
+        let b = Board(dark: false)
+        let (task, _, _) = engine(b, blur: 0.01, SeededGenerator(seed: 4))
+        var live = true
+        do {
+            _ = try await task.locate(500, 500, note: "确认陌生图标", in: b.bounds, b.shot,
+                                        frame: b.frame, words: b.words, check: {
+                if !live { throw AX.Failure.changed }
+            }) { _, _, _, _, _ in
+                live = false
+                return .spot(CGPoint(x: 500, y: 500))
+            }
+            XCTFail("A stale mark must not become an aim")
+        } catch AX.Failure.changed {
+            XCTAssertFalse(live)
+        }
     }
 
     func testTheEyeChartMeasuresErrorAndCoordinateHabits() throws {
