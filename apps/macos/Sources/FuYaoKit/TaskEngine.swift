@@ -1298,7 +1298,7 @@ public final class TaskEngine {
             taskId = id
             ledger.begin(id)
             obsSeq = 0
-            send(["type": "startControl", "taskId": id, "version": 2, "ts": UInt64(Ledger.now)])
+            send(["type": "startControl", "taskId": id, "version": 3, "ts": UInt64(Ledger.now)])
         }
         checkingStop = nil
         goalVerified = nil
@@ -1609,6 +1609,8 @@ public final class TaskEngine {
                       binding.window.identity.instance == anchor.sample.instance,
                       binding.window.identity.localKey == anchor.sample.windowId else { throw AX.Failure.changed }
             }
+            guard core.claim(d, at: UInt64(Ledger.now)) else { throw AX.Failure.changed }
+            ledger.trace("control_claimed", ["action_id": d.actionId])
             defer { actuator.giveBack() }
             let out = try await ledger.withDeliveryTrace(d.actionId) {
                 try await actuator.perform(d, approval: approvalChecks[d.actionId])

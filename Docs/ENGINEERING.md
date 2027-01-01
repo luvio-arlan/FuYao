@@ -101,7 +101,11 @@ T05 收紧 v1 语义。桌面元素、点、窗口和选择必须引用当前观
 
 #### 控制会话与许可
 
-事件信封仍为 `v:1`。新宿主用 `startControl` 加 `version:2` 开始任务。Rust 签发 `controlDispatch`，内层是原 `dispatch`，同层 `permit` 带任务、修订、代次、动作、关联号、负载摘要、签发与到期单调毫秒。旧宿主不认识外层就不派发。新宿主拒收控制会话中的裸命令。文件和应用启停等仍用 `proposal`。单独的旧会话仅供兼容测试。
+事件信封仍为 `v:1`。新宿主用 `startControl` 加 `version:3` 开始任务。T05 的过渡版 2 缺少一次性领取，新核心显式拒绝它。场景帧仍用 FYO2，诊断事件版本仍为 2。Rust 签发 `controlDispatch`，内层是原 `dispatch`，同层 `permit` 带任务、修订、代次、动作、关联号、负载摘要、签发与到期单调毫秒。旧宿主不认识外层就不派发。新宿主拒收控制会话中的裸命令。文件和应用启停等仍用 `proposal`。单独的旧会话仅供兼容测试。
+
+宿主取走命令后，在调用执行器前同步提交 `claimControl`，带 `taskId`、完整 `permit`、实际将执行的内层命令 `payload` 和 `ts`。此事件必须在命令邮箱已清空时提交。只有 ABI 同步返回 `FUYA_OK` 才能开始，不能把授权排进待轮询的邮箱。检查原样对象、参数、动作、时限、当前修订和许可，只能成功一次。摘要只供关联。领取前改口或叫停，已经轮询的动作也会作废。已领取的动作仍须对账。接受时间不能早于领取，未领取只能报拒绝。
+
+按键和点击的 `params.hold` 为 200 到 5000 的无前导零十进制毫秒字符串。其余动词不支持长按。到期时间为签发时间加所要求的长按时间，再加该动作原有的 3000 毫秒预算。准备、系统调用和核验共同使用这笔预算。时限到达前的定时回调不应中断长按。用 `FUYAO_MEASURE_CONTROL=1 FUYAO_TEST_PROFILE=release ./scripts/test_portable_swift.sh --filter ControlBridgeTests` 检查合成场景的领取路径。计时不含桌面准备、真实投递、回读或模型等待。
 
 桌面通过 `sceneProposal` 原子提交意图、观察和 `binding.source / live`。各含采样与宿主所持对象的随机代号。允许同一对象经过新读取延续，当前观察限 250 毫秒。键盘和隐式定位还需要同一焦点代次。超过这个时间才确认时，`confirmScene` 要用新的同目标观察再核对。许可附当前 `anchor`。平台接受后，`sceneEffect` 关联原修订、关联号与同一对象的新采样。普通观察和旧版证据都不能给这类动作记成功。改口后仅核销旧账。窗口或对象失配时重新定位，不能让失败重绑降级到无绑定执行。完整例子在 [Rust 事件测试](../Core/crates/core/tests/scene.rs) 和 [Swift 互通测试](../apps/macos/Tests/FuYaoKitTests/ControlBridgeTests.swift)。
 

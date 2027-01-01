@@ -130,9 +130,41 @@ public final class RustCore {
         String(decoding: read { fuya_core_version($0, $1) }, as: UTF8.self)
     }
 
-    public func submit(_ body: [String: Any]) throws -> [CoreCommand] {
+    private struct Claim: Encodable {
+        struct Payload: Encodable {
+            let type = "dispatch", mode = "background"
+            let actionId, verb: String
+            let boundTarget: Target
+            let params: [String:String]
+            let corrId: UInt64
+            let expectedEffect: String
+        }
+        struct Body: Encodable {
+            let type = "claimControl"
+            let taskId: String
+            let permit: ControlPermit
+            let payload: Payload
+            let ts: UInt64
+        }
+        let v = 1
+        let body: Body
+    }
+
+    /// A grant exists only on a successful synchronous submit. It is never
+    /// buffered in poll_commands where it could survive another user turn.
+    func claim(_ d: CoreCommand.Dispatch, at now: UInt64) -> Bool {
+        guard requiresPermit, let p = d.permit, p.matches(d), p.issuedAt <= now, now < p.expiresAt else { return false }
+        let payload = Claim.Payload(actionId:d.actionId, verb:d.verb, boundTarget:d.target,
+                                    params:d.params, corrId:d.corrId, expectedEffect:d.expectedEffect)
+        let claim = Claim(body:.init(taskId:p.taskId, permit:p, payload:payload, ts:now))
+        do {
+            try transmit(JSONEncoder().encode(claim))
+            return true
+        } catch { return false }
+    }
+
+    private func transmit(_ data: Data) throws {
         guard let handle else { throw RustCoreError.handleUnavailable }
-        let data = try JSONSerialization.data(withJSONObject: ["v": 1, "body": body])
         var err = [CChar](repeating: 0, count: 512)
         let rc = data.withUnsafeBytes { raw in
             fuya_core_submit_event(handle, raw.bindMemory(to: CChar.self).baseAddress, data.count, &err, err.count)
@@ -141,6 +173,12 @@ public final class RustCore {
             let reason = String(decoding: err.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, as: UTF8.self)
             throw RustCoreError.rejected(reason)
         }
+    }
+
+    public func submit(_ body: [String: Any]) throws -> [CoreCommand] {
+        guard let handle else { throw RustCoreError.handleUnavailable }
+        let data = try JSONSerialization.data(withJSONObject: ["v": 1, "body": body])
+        try transmit(data)
         let out = read { fuya_core_poll_commands(handle, $0, $1) }
         if body["type"] as? String == "startControl" { requiresPermit = true }
         guard let list = try JSONSerialization.jsonObject(with: out) as? [[String: Any]] else {

@@ -346,6 +346,13 @@ pub enum CoreEvent {
         version: u32,
         ts: MonoMs,
     },
+    /// 领取一次执行权。原样比对宿主将执行的动作，成功由同步提交的返回值表示。
+    ClaimControl {
+        task_id: TaskId,
+        permit: Box<ControlPermit>,
+        payload: Box<CoreCommand>,
+        ts: MonoMs,
+    },
     SceneProposal {
         task_id: TaskId,
         intent: Box<ActionIntent>,

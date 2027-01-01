@@ -334,6 +334,28 @@ pub fn verify_timeout_ms(verb: &str) -> u64 {
     }
 }
 
+/// The verification budget starts after a requested hold. Invalid durations
+/// must not silently turn into a tap, a repeat or a longer-lived permit.
+pub(crate) fn hold_ms(intent: &ActionIntent) -> Option<u64> {
+    let Some(raw) = intent.params.get("hold") else {
+        return Some(0);
+    };
+    if !matches!(intent.verb.as_str(), "press_key" | "click") {
+        return None;
+    }
+    let ms = raw.parse::<u64>().ok()?;
+    ((200..=5000).contains(&ms) && *raw == ms.to_string()).then_some(ms)
+}
+
+pub(crate) fn unsupported(intent: &ActionIntent) -> Option<&'static str> {
+    if !is_known_verb(&intent.verb) {
+        return Some("平台不支持该动作类型");
+    }
+    hold_ms(intent)
+        .is_none()
+        .then_some("按住时间须为 200 到 5000 毫秒")
+}
+
 pub fn needs_confirmation(risk: RiskClass) -> bool {
     matches!(risk, RiskClass::Irreversible | RiskClass::Destructive)
 }

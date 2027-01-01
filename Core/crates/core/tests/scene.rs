@@ -17,7 +17,7 @@ fn start() -> Core {
     let mut c = Core::new();
     step(
         &mut c,
-        json!({"type":"startControl","taskId":"t","version":2,"ts":1}),
+        json!({"type":"startControl","taskId":"t","version":3,"ts":1}),
     );
     step(
         &mut c,
@@ -48,7 +48,7 @@ fn issue(c: &mut Core) -> Value {
     let cmd = cmds
         .iter()
         .find(|v| v["type"] == "controlDispatch")
-        .expect("no v2 permit");
+        .expect("no v3 permit");
     assert_eq!(cmd["dispatch"]["type"], "dispatch");
     let p = &cmd["permit"];
     assert_eq!(p["taskId"], "t");
@@ -59,6 +59,7 @@ fn issue(c: &mut Core) -> Value {
     assert!(p["epoch"].as_u64().unwrap() > 0);
     assert!(p["expiresAt"].as_u64().unwrap() > 2005);
     assert!(!p["payloadHash"].as_str().unwrap().is_empty());
+    assert!(granted(c, claim_request(&cmds, 2006)));
     p.clone()
 }
 
@@ -320,6 +321,7 @@ fn late_results_after_a_revision_reconcile_only_the_old_action() {
         .iter()
         .find(|v| v["type"] == "controlDispatch")
         .unwrap()["permit"];
+    assert!(granted(&mut c, claim_request(&commands, 2036)));
     assert!(new["epoch"].as_u64().unwrap() > p["epoch"].as_u64().unwrap());
     step(
         &mut c,
@@ -383,4 +385,235 @@ fn window_resize_cannot_escape_binding_by_calling_it_an_app_action() {
     old["intent"]["target"] = json!({"kind":"app","appId":"app"});
     old["intent"]["basis"]["obsSeq"] = json!(1);
     assert!(!dispatched(&step(&mut c, old)));
+}
+
+fn claim_request(commands: &[Value], ts: u64) -> Value {
+    let issued = commands
+        .iter()
+        .find(|v| v["type"] == "controlDispatch")
+        .unwrap();
+    json!({"type":"claimControl","taskId":"t","permit":issued["permit"],"payload":issued["dispatch"],"ts":ts})
+}
+
+fn granted(c: &mut Core, request: Value) -> bool {
+    let event: CoreEvent = serde_json::from_value(request).unwrap();
+    c.apply(event).is_ok_and(|out| out.is_empty())
+}
+
+#[test]
+fn hold_leaves_the_full_verification_window_after_release() {
+    let mut failures = vec![];
+    for verb in ["press_key", "click"] {
+        for hold in [3000u64, 5000] {
+            let mut c = start();
+            let mut event = proposal();
+            event["intent"]["verb"] = json!(verb);
+            event["intent"]["params"] = json!({"hold":hold.to_string(),"key":"left"});
+            let issued = step(&mut c, event);
+            let permit = &issued
+                .iter()
+                .find(|o| o["type"] == "controlDispatch")
+                .unwrap()["permit"];
+            let at = permit["expiresAt"].as_u64().unwrap();
+            if at != hold.saturating_add(5005)
+                || !issued
+                    .iter()
+                    .any(|o| o["type"] == "scheduleTimer" && o["fireAt"] == at)
+            {
+                failures.push((verb, hold, at.saturating_sub(2005)));
+                continue;
+            }
+            assert!(granted(&mut c, claim_request(&issued, 2006)));
+            step(
+                &mut c,
+                json!({"type":"timerFired","taskId":"t","timer":{"timerId":1,"ts":5005}}),
+            );
+            assert_eq!(c.action("a").unwrap().status, ActionStatus::Dispatched);
+            step(
+                &mut c,
+                json!({"type":"platformReceipt","taskId":"t","receipt":{"actionId":"a","corrId":1,"status":"accepted","ts":hold.saturating_add(2020)}}),
+            );
+            let mut e = readback();
+            e["anchor"] = anchor(5, hold.saturating_add(2050));
+            e["signal"]["observed"] = obs(3, hold.saturating_add(2050), "北岸");
+            e["signal"]["ts"] = json!(hold.saturating_add(2060));
+            step(&mut c, e);
+            assert_eq!(c.action("a").unwrap().status, ActionStatus::Committed);
+        }
+    }
+    assert!(failures.is_empty(), "verb, hold, deadline: {failures:?}");
+}
+
+#[test]
+fn invalid_hold_never_becomes_a_short_press_or_an_unbounded_lease() {
+    for hold in [
+        "-1",
+        "",
+        "0",
+        "199",
+        "5001",
+        "99999999999999999999",
+        "1e3",
+        "+3000",
+        "0200",
+    ] {
+        let mut event = proposal();
+        event["intent"]["verb"] = json!("press_key");
+        event["intent"]["params"] = json!({"hold":hold,"key":"left"});
+        assert!(!dispatched(&step(&mut start(), event)), "{hold}");
+    }
+}
+
+#[test]
+fn a_polled_but_unclaimed_edit_cannot_have_been_accepted() {
+    let mut c = start();
+    assert!(dispatched(&step(&mut c, proposal())));
+    accept(&mut c);
+    step(&mut c, readback());
+    assert_ne!(c.action("a").unwrap().status, ActionStatus::Committed);
+    step(&mut c, json!({"type":"cancel","taskId":"t","ts":2061}));
+    assert_eq!(c.action("a").unwrap().status, ActionStatus::Aborted);
+}
+
+#[test]
+fn exactly_one_matching_claim_is_accepted() {
+    let mut c = start();
+    let request = claim_request(&step(&mut c, proposal()), 2010);
+    for (field, value) in [
+        ("/permit/taskId", json!("other")),
+        ("/permit/epoch", json!(79)),
+        ("/permit/instrRev", json!(4)),
+        ("/permit/corrId", json!(34)),
+        ("/permit/actionId", json!("b")),
+        ("/permit/issuedAt", json!(2006)),
+        ("/permit/expiresAt", json!(3008)),
+        ("/permit/anchor/objectId", json!("b")),
+        ("/permit/payloadHash", json!("other")),
+        ("/payload/verb", json!("click")),
+        ("/payload/params/text", json!("东岸")),
+        ("/payload/boundTarget/ref", json!("other")),
+        ("/payload/expectedEffect", json!("true")),
+        ("/payload/corrId", json!(81)),
+        ("/payload/actionId", json!("other")),
+        ("/ts", json!(2004)),
+        ("/ts", json!(2251)),
+        ("/ts", request["permit"]["expiresAt"].clone()),
+    ] {
+        let mut wrong = request.clone();
+        *wrong.pointer_mut(field).unwrap() = value;
+        assert!(!granted(&mut c, wrong), "{field}");
+    }
+    assert!(granted(&mut c, request.clone()));
+    assert!(!granted(&mut c, request.clone()));
+    step(
+        &mut c,
+        json!({"type":"platformReceipt","taskId":"t","receipt":{"actionId":"a","corrId":1,"status":"accepted","ts":2009}}),
+    );
+    step(&mut c, readback());
+    assert_ne!(c.action("a").unwrap().status, ActionStatus::Committed);
+    accept(&mut c);
+    step(&mut c, readback());
+    assert_eq!(c.action("a").unwrap().status, ActionStatus::Committed);
+    assert!(!granted(&mut c, request));
+}
+
+#[test]
+fn polled_command_cannot_outlive_stop_revision_observation_expiry_or_restart() {
+    for barrier in [
+        "stop",
+        "input",
+        "observation",
+        "timer",
+        "restart",
+        "replace",
+    ] {
+        let mut c = start();
+        let request = claim_request(&step(&mut c, proposal()), 2020);
+        let next = match barrier {
+            "stop" => json!({"type":"cancel","taskId":"t","ts":2010}),
+            "input" => {
+                json!({"type":"userInput","taskId":"t","input":{"source":"keyboard","text":"改口","ts":2010}})
+            }
+            "observation" => {
+                json!({"type":"observation","taskId":"t","observation":obs(3,2010,"新")})
+            }
+            "timer" => json!({"type":"timerFired","taskId":"t","timer":{"timerId":1,"ts":20000}}),
+            "replace" => json!({"type":"startControl","taskId":"next","version":3,"ts":2010}),
+            _ => {
+                c = Core::restore(&c.snapshot().unwrap()).unwrap();
+                assert!(!granted(&mut c, request));
+                continue;
+            }
+        };
+        step(&mut c, next);
+        assert!(!granted(&mut c, request), "{barrier}");
+        if matches!(barrier, "stop" | "input" | "timer") {
+            assert_eq!(
+                c.action("a").unwrap().status,
+                ActionStatus::Aborted,
+                "{barrier}"
+            );
+        }
+    }
+}
+
+#[test]
+fn task_aba_or_restoring_a_permission_does_not_revive_the_old_offer() {
+    for permission in [true, false] {
+        let mut c = start();
+        let request = claim_request(&step(&mut c, proposal()), 2010);
+        if permission {
+            for allowed in [false, true] {
+                step(
+                    &mut c,
+                    json!({"type":"permissionChange","taskId":"t","change":{"ts":2006,"capability":"AX","granted":allowed}}),
+                );
+            }
+        } else {
+            for id in ["next", "t"] {
+                step(
+                    &mut c,
+                    json!({"type":"startControl","taskId":id,"version":3,"ts":1}),
+                );
+            }
+            step(
+                &mut c,
+                json!({"type":"userInput","taskId":"t","input":{"source":"keyboard","text":"输入名字","ts":2}}),
+            );
+            let issued = step(&mut c, proposal());
+            assert!(!granted(&mut c, request.clone()));
+            assert!(granted(&mut c, claim_request(&issued, 2010)));
+        }
+        assert!(!granted(&mut c, request));
+    }
+}
+
+#[test]
+fn an_old_host_cannot_take_unclaimed_commands_from_a_new_core() {
+    let mut c = Core::new();
+    let legacy: CoreEvent =
+        serde_json::from_value(json!({"type":"startControl","taskId":"t","version":2,"ts":1}))
+            .unwrap();
+    assert!(c.apply(legacy).is_err());
+    assert!(c.poll_commands().is_empty());
+}
+
+#[test]
+fn new_control_session_preserves_host_revocations() {
+    let mut c = start();
+    step(
+        &mut c,
+        json!({"type":"permissionChange","taskId":"t","change":{"ts":6,"capability":"AX","granted":false}}),
+    );
+    for id in ["next", "t"] {
+        step(
+            &mut c,
+            json!({"type":"startControl","taskId":id,"version":3,"ts":7}),
+        );
+    }
+    step(
+        &mut c,
+        json!({"type":"userInput","taskId":"t","input":{"source":"keyboard","text":"输入名字","ts":8}}),
+    );
+    assert!(!dispatched(&step(&mut c, proposal())));
 }

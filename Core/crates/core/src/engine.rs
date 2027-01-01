@@ -1,5 +1,6 @@
 //! 核心状态机。所有状态变更都经 `Core::apply`，账本事件与命令由调用方拉取。
 
+mod claim;
 mod scene;
 
 use fuyaprotocol::{ControlPermit, SceneAnchor, SceneBinding};
@@ -7,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fuyaprotocol::{
     ActionIntent, ActionRecord, ActionStatus, AskKind, CancelScope, CoreCommand, CoreEvent,
-    DispatchMode, EffectKind, EffectSignal, GateDecision, GateOutcome, InputSource, InstrRev,
-    MonoMs, Observation, PlatformReceipt, ReasonCode, ReceiptStatus, ReportItem, Resolution,
-    RiskClass, Scope, Target, TaskId, TaskReport, ViewKind,
+    EffectKind, EffectSignal, GateDecision, GateOutcome, InputSource, InstrRev, MonoMs,
+    Observation, PlatformReceipt, ReasonCode, ReceiptStatus, ReportItem, Resolution, RiskClass,
+    Scope, TaskId, TaskReport, ViewKind,
 };
 
 use crate::gate::{self, default_freshness_ms};
@@ -46,6 +47,8 @@ struct Pending {
     binding: Option<Box<SceneBinding>>,
     #[serde(skip)]
     permit: Option<Box<ControlPermit>>,
+    #[serde(skip)]
+    claimed_at: Option<MonoMs>,
     #[serde(skip)]
     accepted_at: Option<MonoMs>,
 }
@@ -101,6 +104,7 @@ impl TaskState {
             }
             p.binding = None;
             p.permit = None;
+            p.claimed_at = None;
             p.accepted_at = None;
         }
     }
@@ -228,17 +232,13 @@ impl Core {
                 task_id,
                 version,
                 ts,
-            } => {
-                if version != 2
-                    || task_id.is_empty()
-                    || self.state.task_id.as_deref() == Some(&task_id)
-                {
-                    return Err("unsupported or reused control session".into());
-                }
-                self.on_start(task_id, ts)?;
-                self.state.epoch = 1;
-                Ok(())
-            }
+            } => self.on_start_control(task_id, version, ts),
+            CoreEvent::ClaimControl {
+                task_id,
+                permit,
+                payload,
+                ts,
+            } => self.claim_control(&task_id, &permit, &payload, ts),
             CoreEvent::SceneProposal {
                 task_id,
                 intent,
@@ -324,6 +324,27 @@ impl Core {
             }
             None => Err("no active task".into()),
         }
+    }
+
+    fn on_start_control(
+        &mut self,
+        task_id: TaskId,
+        version: u32,
+        ts: MonoMs,
+    ) -> Result<(), String> {
+        if version != 3 || task_id.is_empty() || self.state.task_id.as_deref() == Some(&task_id) {
+            return Err("unsupported or reused control session".into());
+        }
+        let epoch = self
+            .state
+            .epoch
+            .checked_add(1)
+            .ok_or("control epoch exhausted")?;
+        let revoked = std::mem::take(&mut self.state.revoked);
+        self.on_start(task_id, ts)?;
+        self.state.epoch = epoch;
+        self.state.revoked = revoked;
+        Ok(())
     }
 
     fn on_start(&mut self, task_id: TaskId, ts: MonoMs) -> Result<(), String> {
@@ -426,7 +447,12 @@ impl Core {
         let mut cancelled_ids = Vec::new();
         for (id, p) in self.state.actions.iter_mut() {
             match p.record.status {
-                ActionStatus::Proposed | ActionStatus::Ready | ActionStatus::Approved => {
+                _ if p.unclaimed()
+                    || matches!(
+                        p.record.status,
+                        ActionStatus::Proposed | ActionStatus::Ready | ActionStatus::Approved
+                    ) =>
+                {
                     p.record.status = ActionStatus::Aborted;
                     p.record.reason_code = Some(ReasonCode::Cancelled);
                     cancelled_ids.push(id.clone());
@@ -488,10 +514,11 @@ impl Core {
         let mut dropped = Vec::new();
         for (id, p) in &mut self.state.actions {
             if p.intent.instr_rev < rev
-                && matches!(
-                    p.record.status,
-                    ActionStatus::Proposed | ActionStatus::Ready | ActionStatus::Approved
-                )
+                && (p.unclaimed()
+                    || matches!(
+                        p.record.status,
+                        ActionStatus::Proposed | ActionStatus::Ready | ActionStatus::Approved
+                    ))
             {
                 p.record.status = ActionStatus::Aborted;
                 p.record.reason_code = Some(ReasonCode::StaleInstruction);
@@ -616,6 +643,7 @@ impl Core {
                 origin: None,
                 binding,
                 permit: None,
+                claimed_at: None,
                 accepted_at: None,
             },
         );
@@ -653,11 +681,11 @@ impl Core {
                 vec![Resolution::OpenPermission],
             );
         }
-        if !gate::is_known_verb(&intent.verb) {
+        if let Some(reason) = gate::unsupported(intent) {
             return mk(
                 GateOutcome::Deny,
                 ReasonCode::UnsupportedCapability,
-                "平台不支持该动作类型",
+                reason,
                 vec![Resolution::Escalate, Resolution::PickOtherTarget],
             );
         }
@@ -838,24 +866,10 @@ impl Core {
         p.record.dispatched_at = Some(now);
         p.record.reason_code = None;
         let intent = p.intent.clone();
-        let timeout = gate::verify_timeout_ms(&intent.verb);
-        let bound = intent.target.clone().unwrap_or(Target {
-            kind: fuyaprotocol::TargetKind::App,
-            r#ref: None,
-            label: None,
-            role: None,
-            app_id: None,
-            point: None,
-        });
-        let dispatch = CoreCommand::Dispatch {
-            action_id: action_id.to_owned(),
-            verb: intent.verb.clone(),
-            bound_target: bound,
-            params: intent.params.clone(),
-            corr_id: corr,
-            mode: DispatchMode::Background,
-            expected_effect: intent.expected_effect.clone(),
-        };
+        let timeout = gate::verify_timeout_ms(&intent.verb)
+            .saturating_add(gate::hold_ms(&intent).unwrap_or(0));
+        let dispatch = p.command(corr);
+        p.claimed_at = None;
         if self.state.epoch > 0 {
             let permit = Box::new(ControlPermit {
                 task_id: intent.task_id.clone(),
@@ -970,7 +984,10 @@ impl Core {
             || p.receipted
             || p.corr_id != Some(receipt.corr_id)
             || p.permit.as_ref().is_some_and(|permit| {
-                receipt.ts < permit.issued_at || receipt.ts > permit.expires_at
+                receipt.ts < permit.issued_at
+                    || receipt.ts > permit.expires_at
+                    || p.claimed_at.is_some_and(|claimed| receipt.ts < claimed)
+                    || (p.claimed_at.is_none() && receipt.status != ReceiptStatus::Rejected)
             })
         {
             self.state.late_events_dropped = self.state.late_events_dropped.saturating_add(1);
@@ -981,7 +998,8 @@ impl Core {
         match receipt.status {
             ReceiptStatus::Accepted => p.accepted_at = Some(receipt.ts),
             ReceiptStatus::Rejected => {
-                let retryable = p.binding.is_none()
+                let retryable = !p.unclaimed()
+                    && p.binding.is_none()
                     && gate::is_idempotent(&p.intent.verb)
                     && p.record.attempts < MAX_RETRIES
                     && !self.state.cancelled
@@ -1158,7 +1176,11 @@ impl Core {
                 });
                 return Ok(());
             }
-            p.record.status = ActionStatus::NeedsReview;
+            p.record.status = if p.unclaimed() {
+                ActionStatus::Aborted
+            } else {
+                ActionStatus::NeedsReview
+            };
             p.record.reason_code = Some(if p.cancelled_after_dispatch {
                 ReasonCode::Cancelled
             } else {
