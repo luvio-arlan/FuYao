@@ -28,7 +28,7 @@ python3 -B scripts/summarize_loop.py "$out/loop.jsonl" --repeat "$n" --strict
 - 版本由 `0.6.1 (5)` 升至 `0.7.0 (6)`。只打包 arm64 正式应用、资源和许可。云端模型或本机兼容服务另配，不含用户数据、模型权重、可选本机推理程序和开发脚本入口。[镜像检查与草稿](ENGINEERING.md#分发前核对)包括只读挂载、签名、架构和 SHA-256。临时签名未经 Apple 公证，首次启动和升级后权限需在用户 Mac 验证。
 - [源码同步](ENGINEERING.md#同步源码)已通过 7 组隔离 Git 测试，并以中文路径从 GitHub 拉取和复核。既有本地修改留在原目录。Mac 本地操作和已安装版本需分别核对。
 - Linux 门禁自动发现 Python 测试。Rust 327 项（含 test-support）、Python 111 项通过。便携 Swift 154 项和两条跨语言回放通过。
-- Mac 复跑依次暴露坐标类型、曲线摘要、窗口旧缓存和 26 SDK 兼容问题。[开发包编译](https://github.com/luvio-arlan/FuYao/actions/runs/53162847009)进一步暴露采样回调并发访问与接管循环的常量改名。Linux 代用时钟 6/6、模拟竞争 20,000 次只领取 1 次。复跑到[焦点复核](https://github.com/luvio-arlan/FuYao/actions/runs/53163882651)，已把复核限定在调用方所在的主线程，等待[原生验证](https://github.com/luvio-arlan/FuYao/actions/workflows/macos-package.yml)。
+- 修正 macOS 26 的坐标、窗口授权、语音回调和焦点检查编译问题。Xcode 26.6、Swift 6.3.3、macOS 26.7.3 arm64 在[模型选择页](https://github.com/luvio-arlan/FuYao/actions/runs/53164931277)生成绑定回调时编译器崩溃。改为显式闭包，等待[原生复跑](https://github.com/luvio-arlan/FuYao/actions/workflows/macos-package.yml)。
 - `ad4e78c` 起拆出 [EditCore](ENGINEERING.md#多指针选片)。无目标依赖，单独编译通过。宿主 123 项、剪辑 31 项分别通过，门禁分别报告两个测试包。相同的 10 组 15 fps 素材复验，切点报告逐字节一致，灯塔选片仍为 0、89、193、315、383、450。实验模块暂未加入正式应用的依赖。
 - [模型授权](ENGINEERING.md#模型授权与撤回)复现换密钥残留画面许可、保存旧设置恢复授权两例。用模拟钥匙串重测两例通过，并核对跨会话、关闭视觉、重启、写盘失败。实际钥匙串和账号登录待 Mac 实测。
 - 回退优先使用保留的旧应用副本和对应数据备份。控制路径遇到身份、权限或回执失效，应停止并重新定位。不要退回重用旧编号、重复投递或采信模型自述。实验代码可按任务提交单独撤回。

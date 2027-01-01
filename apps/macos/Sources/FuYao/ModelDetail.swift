@@ -169,7 +169,9 @@ struct ModelDetail: View {
         Block(name: L("偏好", "Preferences")) {
             Row(title: L("模型", "Model"), detail: Self.note(draft.model) ?? (found.isEmpty && ModelName.pretty(draft.model) != draft.model ? draft.model : nil)) {
                 if !found.isEmpty {
-                    DropPick(L("模型", "Model"), Array(zip(ModelStore.Choice.titles(ranked), ranked.map(\.id))), pick: Binding(get: { draft.model }, set: choose), note: Self.note)
+                    // Swift 6.3.3 在把方法引用直接转成 Binding 的隔离回调时会在 IRGen 崩溃。
+                    DropPick(L("模型", "Model"), Array(zip(ModelStore.Choice.titles(ranked), ranked.map(\.id))),
+                             pick: Binding(get: { draft.model }, set: { id in choose(id) }), note: Self.note)
                 } else {
                     ModelField(id: $draft.model).disabled(draft.plan)
                 }
