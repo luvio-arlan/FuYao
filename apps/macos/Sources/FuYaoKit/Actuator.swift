@@ -807,7 +807,11 @@ public final class Actuator {
         bindings.removeAll()
         visual.removeAll()
         ends.removeAll()
-        around.removeAll()
+        visualReads.removeAll()
+        sights.removeAll()
+        glances.removeAll()
+        painted = nil
+        gaze.close()
         (written, files, originals, payloads) = ([:], [:], [:], [:])
         back = [:]; (before, prints, bars, aims, typed, frames) = ([:], [:], [:], [:], [:], [:])
     }

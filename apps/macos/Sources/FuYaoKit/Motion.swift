@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// 动手的节奏。
 public enum Pace: String, CaseIterable, Sendable {

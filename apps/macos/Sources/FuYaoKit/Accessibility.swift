@@ -17,13 +17,16 @@ public enum AX {
 
     /// 哪个应用都能操作。
     public static var everywhere: Bool {
-        if #available(macOS 27.3, *) { return rehearsing || check(kAXTrustedCheckTargetAllApplications, ask: false) }
+        if #available(macOS 27.3, *) { return rehearsing || check(fuya_ax_all_apps(), ask: false) }
         return trusted
     }
 
     /// 能不能操作这一个。随时可能被用户改掉，用的时候现查，不缓存。
     public static func may(_ id: String?) -> Bool {
-        if #available(macOS 27.3, *), !rehearsing, let id { return check(id as CFString, ask: false) }
+        if #available(macOS 27.3, *), !rehearsing {
+            guard let id else { return everywhere }
+            return check(id as CFString, ask: false)
+        }
         return trusted
     }
 
@@ -38,9 +41,16 @@ public enum AX {
     /// 系统能不能只开放指定的应用。
     nonisolated public static var perApp: Bool { if #available(macOS 27.3, *) { true } else { false } }
 
+    static func scopedOptions(_ key: CFString?, target: CFString?, ask: Bool) -> [String: Any]? {
+        guard let key, let target, CFStringGetLength(key) > 0, CFStringGetLength(target) > 0,
+              !CFEqual(key, fuya_ax_prompt_option()) else { return nil }
+        return [fuya_ax_prompt_option() as String: ask, key as String: target]
+    }
+
     @available(macOS 27.3, *)
-    private static func check(_ target: CFString, ask: Bool) -> Bool {
-        AXIsProcessTrustedWithOptions([fuya_ax_prompt_option() as String: ask, kAXTrustedCheckOptionTargetBundleIdentifier as String: target] as CFDictionary)
+    private static func check(_ target: CFString?, ask: Bool) -> Bool {
+        guard let options = scopedOptions(fuya_ax_target_option(), target: target, ask: ask) else { return false }
+        return AXIsProcessTrustedWithOptions(options as CFDictionary)
     }
 
     /// 这个按键是扶摇自己投出去的。

@@ -5,6 +5,32 @@ import XCTest
 final class WindowProtectionTests: XCTestCase {
     private let bounds = CGRect(x: -514, y: -310, width: 400, height: 240)
 
+    @MainActor
+    func testScopedAccessNeverFallsBackToProcessWideTrust() throws {
+        let key = "scoped-option" as CFString
+        let app = "example.practice" as CFString
+        for ask in [false, true] {
+            XCTAssertNil(AX.scopedOptions(nil, target: app, ask: ask))
+            XCTAssertNil(AX.scopedOptions(key, target: nil, ask: ask))
+            XCTAssertNil(AX.scopedOptions(key, target: "" as CFString, ask: ask))
+            let options = try XCTUnwrap(AX.scopedOptions(key, target: app, ask: ask))
+            XCTAssertEqual(options.count, 2)
+            XCTAssertEqual(options["scoped-option"] as? String, "example.practice")
+            XCTAssertEqual(options.values.compactMap { $0 as? Bool }, [ask])
+        }
+    }
+
+    @MainActor
+    func testNewConversationDoesNotInheritThePaintedWindow() {
+        let actuator = Actuator()
+        actuator.painted = 103
+        actuator.ends["old"] = .init(point: .zero)
+        actuator.forget()
+        XCTAssertNil(actuator.painted)
+        XCTAssertTrue(actuator.ends.isEmpty)
+        XCTAssertFalse(actuator.gaze.watching)
+    }
+
     private var shot: Scan.Shot {
         var s = Scan.Shot()
         s.windowKey = "document-one"

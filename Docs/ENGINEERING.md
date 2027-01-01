@@ -19,6 +19,8 @@ bash scripts/cloud.sh test
 
 使用 macOS 26、提供 Swift 6.2 与 macOS 26 SDK 的 Xcode、Rust 1.88 或更新版本、Python 3 和 zsh。完整检查还用到 rustfmt、Clippy 和 `protoc`。首次准备 Cargo 缓存需要网络。
 
+macOS 26 SDK 未定义 27.3 的按应用授权常量。在 27.3 及以上运行时，由 [C 桥](../apps/macos/Sources/CoreFFI/shim.c) 查询系统导出的选项，缺失时不把授权检查扩大到整个进程。没有应用标识时必须验证全局授权。仍需在 27.3 上分别验证指定应用、其他应用、撤权和缺少系统符号的情况。
+
 ```sh
 (cd Core && cargo fetch --locked)
 ./scripts/build_rust.sh release
