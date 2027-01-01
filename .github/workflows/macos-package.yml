@@ -6,7 +6,7 @@ permissions:
 
 jobs:
   package:
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 40
     env:
       FUYAO_HEADLESS: "1"
@@ -20,18 +20,15 @@ jobs:
         run: |
           set -euo pipefail
           sw_vers
-          uname -m
+          [[ "$(uname -m)" == arm64 && "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ]]
           xcodebuild -version
           swift --version
           rustc --version
           if ! command -v protoc >/dev/null; then brew install protobuf; fi
           protoc --version
           cargo fetch --locked --manifest-path Core/Cargo.toml
-      - name: Test native targets
-        run: |
-          set -euo pipefail
-          ./scripts/build_rust.sh release
-          (cd apps/macos && swift test)
+      - name: Verify native targets and fixtures
+        run: ./scripts/verify.sh
       - name: Build and inspect installer
         run: ./scripts/build_distribution.sh
       - name: Store the inspected image
