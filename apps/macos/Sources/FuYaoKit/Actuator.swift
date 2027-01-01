@@ -110,6 +110,45 @@ public final class Actuator {
         return seen ? "visible" : "running"
     }
 
+    /// Recheck after asynchronous preparation, immediately before each claim.
+    /// Window.current includes live process, per-app AX permission, document
+    /// and AX window identity. Paired releases do not run this check.
+    func canPost(_ way: DeliveryWay, for d: CoreCommand.Dispatch) -> Bool {
+        guard !DesktopSession.unavailable else { return false }
+        if let anchor = d.permit?.anchor {
+            guard let bound = bindings[d.actionId], bound.source.objectId == anchor.objectId else { return false }
+            if way == .returnFocus { return bound.window.app.isActive && bound.window.current() }
+            switch d.verb {
+            case "type" where way == .key:
+                guard let e = bound.element else { return false }
+                return bound.sameControl() && Self.sameFocus(e,bound.window.pid) && !AX.protected(e)
+            case "press_key":
+                guard bound.current() else { return false }
+                if let e = bound.element, AX.protected(e) {
+                    return ["escape","tab","shift+tab"].contains(d.params["key"] ?? "")
+                }
+                return true
+            case "undo":
+                if let id = d.params["actionId"], case .text? = before[id] { return canRestoreField(id) }
+                return bound.current()
+            case "click" where way == .drag:
+                // Dragging the source can change its own position. Keep the
+                // original window and check the intended drop target instead.
+                guard bound.window.current(), let end = ends[d.actionId] else { return false }
+                if let target = end.element { return bound.window.contains(target) && AX.frame(target) == end.frame }
+                return true
+            default: return bound.current()
+            }
+        }
+        switch way {
+        case .open: return ["open_app","launch_url","undo"].contains(d.verb)
+        case .terminate: return ["quit_app","undo"].contains(d.verb)
+        case .save: return ["save","undo"].contains(d.verb)
+        case .restore, .trash: return ["trash","undo"].contains(d.verb)
+        default: return false
+        }
+    }
+
     func perform(_ d: CoreCommand.Dispatch, approval: Approval? = nil) async throws -> Outcome {
         try Task.checkCancellation()
         if Self.semanticVerbs.contains(d.verb) || ["launch_url", "open_app", "quit_app", "arrange_window"].contains(d.verb) {
@@ -124,8 +163,7 @@ public final class Actuator {
             let wasRunning = Self.running(id) != nil
             let conf = NSWorkspace.OpenConfiguration()
             conf.activates = true
-            DeliveryTrace.post("open")
-            _ = try await NSWorkspace.shared.openApplication(at: app.url, configuration: conf)
+            try await Delivery.open { _ = try await NSWorkspace.shared.openApplication(at: app.url, configuration: conf) }
             if wasRunning { return Outcome(detail: L("本来就开着", "Already open")) }
             before[d.actionId] = .launched(id)
             return Outcome(undoKind: "quit_app")
@@ -136,8 +174,7 @@ public final class Actuator {
             try Task.checkCancellation()
             let already = app.isTerminated
             if !already {
-                DeliveryTrace.post("terminate")
-                guard app.terminate() else { throw AX.Failure.refused }
+                guard try Delivery.post(.terminate, { app.terminate() }) else { throw AX.Failure.refused }
             }
             before[d.actionId] = .quit(id)
             return Outcome(undoKind: apps[id] == nil ? nil : "open_app", way: already ? "there" : "")
@@ -145,11 +182,9 @@ public final class Actuator {
             guard let url = URL(string: d.target.ref ?? "") else { throw AX.Failure.refused }
             let conf = NSWorkspace.OpenConfiguration()
             if let id = d.target.appId, let app = apps[id] {
-                DeliveryTrace.post("open")
-                _ = try await NSWorkspace.shared.open([url], withApplicationAt: app.url, configuration: conf)
+                try await Delivery.open { _ = try await NSWorkspace.shared.open([url], withApplicationAt: app.url, configuration: conf) }
             } else {
-                DeliveryTrace.post("open")
-                _ = try await NSWorkspace.shared.open(url, configuration: conf)
+                try await Delivery.open { _ = try await NSWorkspace.shared.open(url, configuration: conf) }
             }
             return Outcome()
         case "save":
@@ -163,8 +198,7 @@ public final class Actuator {
             do { old = try MaterialFile.read(url, limit: 64_000_000) }
             catch CocoaError.fileReadNoSuchFile { old = nil }
             guard originals.removeValue(forKey: d.actionId) == (old.map(MaterialFile.hash) ?? "absent") else { throw AX.Failure.changed }
-            DeliveryTrace.post("save")
-            try data.write(to: url, options: old == nil ? [.withoutOverwriting] : [.atomic])
+            try Delivery.post(.save) { try data.write(to: url, options: old == nil ? [.withoutOverwriting] : [.atomic]) }
             files[d.actionId] = MaterialFile.hash(data)
             before[d.actionId] = old.map { .replaced(url, $0) } ?? .created(url)
             return Outcome(undoKind: "restore_file")
@@ -179,14 +213,16 @@ public final class Actuator {
                     let u = file.url
                     guard MaterialFile.hashOnDisk(u.path) == file.sha256 else { throw AX.Failure.changed }
                     var to: NSURL?
-                    DeliveryTrace.post("trash")
-                    try FileManager.default.trashItem(at: u, resultingItemURL: &to)
+                    try Delivery.post(.trash) { try FileManager.default.trashItem(at: u, resultingItemURL: &to) }
                     started.insert(d.actionId)
                     guard let to else { throw AX.Failure.changed }
                     moved.append((u, to as URL))
                 }
             } catch {
-                for (from, to) in moved.reversed() { try? FileManager.default.moveItem(at: to, to: from) }
+                for (from, to) in moved.reversed() {
+                    // A rollback is another write. Never restart it after a stop.
+                    try? Delivery.post(.restore) { try FileManager.default.moveItem(at: to, to: from) }
+                }
                 throw error
             }
             before[d.actionId] = .trashed(moved)
@@ -218,21 +254,17 @@ public final class Actuator {
         }
         switch b {
         case .launched(let app):
-            DeliveryTrace.post("terminate")
-            guard Self.running(app)?.terminate() == true else { throw AX.Failure.refused }
+            guard let running = Self.running(app), try Delivery.post(.terminate, { running.terminate() }) else { throw AX.Failure.refused }
         case .quit(let id):
             guard let app = apps[id] else { throw AX.Failure.notFound(L("应用", "app")) }
-            DeliveryTrace.post("open")
-            _ = try await NSWorkspace.shared.openApplication(at: app.url, configuration: .init())
+            try await Delivery.open { _ = try await NSWorkspace.shared.openApplication(at: app.url, configuration: .init()) }
             back[d.actionId] = { Self.running(id) != nil }
         case .created(let url):
             guard MaterialFile.hashOnDisk(url.path) == files[step] else { throw AX.Failure.changed }
-            DeliveryTrace.post("trash")
-            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            try Delivery.post(.trash) { try FileManager.default.trashItem(at: url, resultingItemURL: nil) }
         case .replaced(let url, let data):
             guard MaterialFile.hashOnDisk(url.path) == files[step] else { throw AX.Failure.changed }
-            DeliveryTrace.post("save")
-            try data.write(to: url, options: .atomic)
+            try Delivery.post(.save) { try data.write(to: url, options: .atomic) }
         case .trashed(let pairs):
             guard let plan = fileEffects[d.actionId], plan.expected.count == pairs.count,
                   zip(pairs, plan.expected).allSatisfy({ pair, expected in
@@ -240,8 +272,7 @@ public final class Actuator {
                         MaterialFile.hashOnDisk(pair.1.path) == expected.1
                   }) else { throw AX.Failure.changed }
             for (from, to) in pairs {
-                DeliveryTrace.post("restore")
-                try FileManager.default.moveItem(at: to, to: from)
+                try Delivery.post(.restore) { try FileManager.default.moveItem(at: to, to: from) }
                 started.insert(d.actionId)
             }
         case .framed(let binding, let old):
@@ -288,7 +319,11 @@ public final class Actuator {
             let spot = CGPoint(x: word.rect.midX, y: word.rect.midY)
             guard still, binding.current(), approval?.matches() != false else { throw AX.Failure.changed }
             if Self.drags(d) { return try await drag(d, from: spot, pid) }
-            guard Keys.click(spot, pid: pid, expecting: word.id == 0 ? nil : word.id, times: Self.times(d), right: Self.right(d)) else { throw AX.Failure.changed }
+            if let ms = Self.hold(d) {
+                guard try await Keys.click(spot,hold:ms,pid:pid,expecting:word.id == 0 ? nil : word.id) else { throw AX.Failure.changed }
+                return Outcome(way:"hold")
+            }
+            guard try await Keys.click(spot, pid: pid, expecting: word.id == 0 ? nil : word.id, times: Self.times(d), right: Self.right(d)) else { throw AX.Failure.changed }
             return Outcome(way: "ocr")
         }
         if d.target.kind == "element", into == nil { throw AX.Failure.notFound(d.target.label ?? L("目标", "target")) }
@@ -363,13 +398,12 @@ public final class Actuator {
             if Self.times(d) == 2 {
                 guard try await front(hit, pid), binding.current(), approval?.matches() != false else { throw AX.Failure.changed }
                 guard let point = binding.mousePoint() else { throw AX.Failure.unverifiedPoint }
-                guard Keys.click(point, pid: pid, times: 2) else { throw AX.Failure.refused }
+                guard try await Keys.click(point, pid: pid, times: 2) else { throw AX.Failure.refused }
                 return Outcome(way: "double")
             }
             let way = try await tap(hit, window, since: prints[d.actionId], was, id: d.actionId, approval: approval)
             return Outcome(detail: was ? L("本来就在这里", "Already here") : nil, way: way)
         case "press_key":
-            if Self.hold(d) != nil { started.insert(d.actionId) }
             guard try await Keys.press(d.params["key"] ?? "", hold: Self.hold(d), pid: pid) else { throw AX.Failure.notFound(L("按键 \(d.params["key"] ?? "")", "key \(d.params["key"] ?? "")")) }
         default:
             let way = d.params["direction"] ?? "down", up = way == "up" || way == "left", across = way == "left" || way == "right"
@@ -396,7 +430,7 @@ public final class Actuator {
         guard let end = ends[d.actionId] else { throw AX.Failure.changed }
         if let e = end.element, AX.frame(e) != end.frame { throw AX.Failure.changed }
         try await Hands.rest()
-        started.insert(d.actionId)
+        guard bindings[d.actionId]?.current() == true else { throw AX.Failure.changed }
         _ = cue(.press, CGRect(x: end.point.x - 8, y: end.point.y - 8, width: 16, height: 16), "")
         guard try await Keys.drag(from: a, to: end.point, pid: pid) else { throw AX.Failure.refused }
         return Outcome(way: "drag")
@@ -424,8 +458,9 @@ public final class Actuator {
     func giveBack() {
         guard let app = lender else { return }
         lender = nil
-        guard !app.isTerminated else { return }
-        AX.set(AXUIElementCreateApplication(app.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        guard !app.isTerminated, !Task.isCancelled, AX.may(app.bundleIdentifier) else { return }
+        AX.set(AXUIElementCreateApplication(app.processIdentifier), kAXFrontmostAttribute as CFString,
+               kCFBooleanTrue, way:.returnFocus)
     }
 
     /// 没有键盘焦点的窗口会把第一下点击当成「唤到前面」吞掉，所以先让它接过键盘，等不到就不点。按键没有这个问题。

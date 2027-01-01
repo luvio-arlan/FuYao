@@ -122,14 +122,12 @@ public enum AX {
     }
 
     @discardableResult
-    static func set(_ element: AXUIElement, _ key: CFString, _ value: CFTypeRef) -> AXError {
-        DeliveryTrace.post("ax_set")
-        return AXUIElementSetAttributeValue(element, key, value)
+    static func set(_ element: AXUIElement, _ key: CFString, _ value: CFTypeRef, way: DeliveryWay = .axSet) -> AXError {
+        (try? Delivery.post(way) { AXUIElementSetAttributeValue(element, key, value) }) ?? .apiDisabled
     }
 
     static func perform(_ element: AXUIElement, _ action: CFString) -> AXError {
-        DeliveryTrace.post("ax_action")
-        return AXUIElementPerformAction(element, action)
+        (try? Delivery.post(.axAction) { AXUIElementPerformAction(element, action) }) ?? .apiDisabled
     }
 
     static func press(_ e: AXUIElement) throws {

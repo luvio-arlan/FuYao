@@ -172,16 +172,68 @@ final class LedgerTests: XCTestCase {
         log.beginRevision(1, submittedAt: Ledger.now)
         log.log("intent_emitted", ["action_id": "a"])
         log.dispatched("a", correlation: 7)
+        let now = UInt64(Ledger.now)
+        let p = ControlPermit(taskId:"task",instrRev:1,epoch:2,actionId:"a",corrId:7,payloadHash:"ok",
+                              issuedAt:now,expiresAt:now+3000,anchor:nil)
+        let gate = DeliveryGate()
+        gate.arm("task",revision:1)
+        let work = Delivery(gate:gate,permit:p) { _ in true }
         try await log.withDeliveryTrace("a") {
-            DeliveryTrace.post("key")
-            try Task.checkCancellation()
-            await Task.yield()
-            DeliveryTrace.post("key", release: true)
+            try await work.run {
+                let held = try Delivery.press(.key, down:{}, up:{})
+                try Task.checkCancellation()
+                await Task.yield()
+                gate.freeze()
+                held.release()
+            }
         }
-        DeliveryTrace.post("orphan")
+        XCTAssertThrowsError(try Delivery.post(.open) {})
         log.flush()
         let entries = try rows(directory.appending(path: "ledger.v2.jsonl"))
         XCTAssertEqual(entries.compactMap { $0["name"] as? String }.suffix(2), ["platform_submit", "platform_release"])
         XCTAssertEqual(entries.count, 5)
+        let records = entries.suffix(2).compactMap { $0["data"] as? [String:Any] }
+        XCTAssertEqual(records.compactMap { $0["part"] as? String }, ["down","up"])
+        XCTAssertEqual(records.compactMap { $0["ordinal"] as? Int }, [1,2])
+        XCTAssertEqual(records.last?["pair"] as? Int, 1)
+        for record in records {
+            let claim = try XCTUnwrap(record["claim_ms"] as? Double)
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(record["submit_ms"] as? Double), claim)
+        }
+    }
+}
+
+extension LedgerTests {
+    func testControlCutCanBeReplayedWithoutScreenContent() async throws {
+        let log = Ledger(url:file)
+        let gate = DeliveryGate()
+        log.begin("cut")
+        log.beginRevision(1,submittedAt:Ledger.now)
+        gate.arm("cut", revision:1)
+        let now = UInt64(Ledger.now)
+        let p = ControlPermit(taskId:"cut",instrRev:1,epoch:2,actionId:"a",corrId:9,payloadHash:"secret",
+                              issuedAt:now,expiresAt:now+5000,anchor:nil)
+        log.log("intent_emitted",["action_id":"a"])
+        log.dispatched("a",correlation:9)
+        log.trace("control_claimed",["action_id":"a"])
+        let work = Delivery(gate:gate,permit:p) { _ in true }
+        try await log.withDeliveryTrace("a") {
+            try await work.run {
+                let held = try Delivery.press(.key, down:{}, up:{})
+                let stop = gate.stop(input:Ledger.now)
+                log.trace("stop_input",["source":"takeover","input_ms":stop.input,"physical":true])
+                log.trace("control_frozen",["frozen_ms":stop.frozen])
+                XCTAssertThrowsError(try held.more { XCTFail("unexpected key repeat") })
+                held.release()
+            }
+        }
+        log.log("platform_rejected",["action_id":"a","status":"uncertain"])
+        log.log("task_report",["verified":[String](),"needs_review":["a"],"failed_or_unexecuted":[String]()])
+        log.flush()
+        let url = directory.appending(path:"ledger.v2.jsonl")
+        XCTAssertFalse(try String(contentsOf:url,encoding:.utf8).contains("secret"))
+        if let dest = ProcessInfo.processInfo.environment["FUYAO_TEST_CUT"] {
+            try fm.copyItem(at:url,to:URL(filePath:dest))
+        }
     }
 }

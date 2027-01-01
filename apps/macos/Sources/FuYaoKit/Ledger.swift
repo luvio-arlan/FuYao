@@ -87,9 +87,18 @@ public final class Ledger {
 
     func withDeliveryTrace<T: Sendable>(_ id: String, operation: @MainActor () async throws -> T) async rethrows -> T {
         let owner = taskId
-        return try await DeliveryTrace.$onPost.withValue({ [weak self] way, release in
+        return try await DeliveryTrace.$onPost.withValue({ [weak self] mark, at in
             guard let self, self.taskId == owner else { return }
-            self.trace(release ? "platform_release" : "platform_submit", ["action_id": id, "way": way])
+            var fields: [String:any Sendable] = ["action_id":id, "way":mark.way.rawValue, "ordinal":mark.number,
+                                                  "claim_ms":mark.claimTime, "submit_ms":at]
+            switch mark.phase {
+            case .single: fields["part"] = "single"
+            case .down: fields["part"] = "down"
+            case .more(let pair): fields["part"] = "more"; fields["pair"] = pair
+            case .up(let pair): fields["part"] = "up"; fields["pair"] = pair
+            }
+            if case .up = mark.phase { self.trace("platform_release",fields) }
+            else { self.trace("platform_submit",fields) }
         }, operation: operation)
     }
 
@@ -153,9 +162,11 @@ public final class Ledger {
 /// Capture the actual API call boundary on the executing task. Concurrent
 /// callbacks and a later dispatch must not inherit another action ID.
 enum DeliveryTrace {
-    @TaskLocal static var onPost: (@MainActor @Sendable (String, Bool) -> Void)?
+    @TaskLocal static var onPost: (@MainActor @Sendable (DeliveryGate.Mark, Double) -> Void)?
 
-    @MainActor static func post(_ way: String, release: Bool = false) {
-        onPost?(way, release)
+    // Log after the platform call. A slow callback cannot widen the interval
+    // from the local claim to the beginning of the call.
+    @MainActor static func record(_ mark: DeliveryGate.Mark, _ at: Double) {
+        onPost?(mark, at)
     }
 }

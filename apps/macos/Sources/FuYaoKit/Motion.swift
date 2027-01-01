@@ -50,26 +50,3 @@ public struct Glide: Sendable {
         return (0...n).map { at(Double($0) / Double(n)) }
     }
 }
-
- 
-/// Count net motion inside one short gesture, never pointer coordinates or
-/// total path length. A few pixels of hand tremor shouldn't cancel a task.
-public struct TakeoverMovement: Sendable {
-    private var start = -Double.infinity
-    private var x: CGFloat = 0
-    private var y: CGFloat = 0
-
-    public init() {}
-
-    public mutating func move(dx: CGFloat, dy: CGFloat, time: Double) -> Bool {
-        guard dx.isFinite, dy.isFinite, time.isFinite else { return false }
-        if time < start || time - start > 0.32 {
-            start = time
-            x = 0
-            y = 0
-        }
-        x += dx
-        y += dy
-        return x * x + y * y >= 28 * 28
-    }
-}

@@ -20,7 +20,7 @@ struct LedgerRecord: Sendable {
         let revision: UInt64
     }
     var trace: Trace?
-    private static let traceNumbers: Set<String> = ["corr_id", "request_id", "input_ms"]
+    private static let traceNumbers: Set<String> = ["corr_id", "request_id", "input_ms", "claim_ms", "submit_ms", "ordinal", "pair", "frozen_ms", "physical"]
     private static let numeric: Set<String> = [
         "checked", "writes", "count", "changed", "total", "elements", "ms", "latency_ms",
         "ready_ms", "bytes", "chars", "obs_seq", "input", "cached", "output", "code",
@@ -28,7 +28,7 @@ struct LedgerRecord: Sendable {
     ]
     private static let symbols: Set<String> = [
         "action_id", "outcome", "provider", "verb", "role", "way", "reason", "status",
-        "evidence", "source", "policy", "scope_hash", "bytes_class"
+        "evidence", "source", "part", "policy", "scope_hash", "bytes_class"
     ]
 
     private static func symbol(_ s: String) -> Bool {

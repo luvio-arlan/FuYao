@@ -21,6 +21,16 @@ final class TakeoverTests: XCTestCase {
         XCTAssertFalse(sensor.move(dx: 20, dy: 0, time: 1))
     }
 
+    func testMotionCanCrossThePreviousTimeBucket() {
+        var sensor = TakeoverMovement()
+        XCTAssertFalse(sensor.move(dx:1,dy:0,time:0))
+        XCTAssertFalse(sensor.move(dx:16,dy:0,time:0.305))
+        XCTAssertTrue(sensor.move(dx:14,dy:0,time:0.325))
+        XCTAssertEqual(sensor.onset,0.305)
+        XCTAssertFalse(sensor.move(dx:.nan,dy:0,time:0.4))
+    }
+
+    #if !FUYAO_PORTABLE
     @MainActor
     func testPassiveModesAndExplicitDecisionsKeepTheirFocus() {
         let engine = TaskEngine(support: nil)
@@ -39,4 +49,5 @@ final class TakeoverTests: XCTestCase {
         engine.phase = .idle
         XCTAssertFalse(engine.yieldsToInput)
     }
+    #endif
 }

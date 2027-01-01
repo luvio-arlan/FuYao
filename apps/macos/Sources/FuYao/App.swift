@@ -23,7 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var escapes: Any?
     private var movement: Any?
     private var gesture = TakeoverMovement()
-    private var movementTurn: Int?
+    private var movementGeneration: UInt64?
+    private var inputWatch: TakeoverWatch?
     private var lastEscape = 0.0
     /// 面板本来收着，是被叫名字叫出来的。事情完了再收回去。
     private var cameOut = false
@@ -40,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_: Notification) {
+        inputWatch?.stop()
         engine.ledger.flush()
     }
 
@@ -335,29 +337,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !self.engine.numbers.isEmpty { self.engine.clearNumbers() }
             guard Prefs.shared.userTakeover, self.engine.yieldsToInput,
                   e.type != .scrollWheel || abs(e.scrollingDeltaY) + abs(e.scrollingDeltaX) >= 2 else { return }
-            self.engine.takeOver()
+            self.engine.takeOver(at:e.timestamp)
         }
     }
 
     /// A high-frequency mouse monitor is unnecessary while idle or reading
     /// an answer. Re-arm only when the observed turn or its scope changes.
     private func watchMovement() {
-        let turn: Int? = withObservationTracking {
-            Prefs.shared.userTakeover && engine.yieldsToInput ? engine.turn : nil
+        let revision: UInt64? = withObservationTracking {
+            Prefs.shared.userTakeover ? engine.takeoverGeneration : nil
         } onChange: { [weak self] in
             Task { @MainActor in self?.watchMovement() }
         }
-        guard turn != movementTurn else { return }
-        movementTurn = turn
+        guard revision != movementGeneration else { return }
+        movementGeneration = revision
+        inputWatch?.stop()
+        inputWatch = nil
         gesture = TakeoverMovement()
         if let movement { NSEvent.removeMonitor(movement) }
         movement = nil
-        guard let turn else { return }
-        movement = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged]) { [weak self] event in
-            guard let self, self.movementTurn == turn, self.engine.turn == turn, !AX.isMine(event),
+        guard let revision else { return }
+        inputWatch = engine.watchTakeover()
+        movement = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]) { [weak self] event in
+            guard let self, self.movementGeneration == revision, self.engine.takeoverGeneration == revision, !AX.isMine(event),
                   self.gesture.move(dx: event.deltaX, dy: event.deltaY, time: event.timestamp),
                   Prefs.shared.userTakeover, self.engine.yieldsToInput else { return }
-            self.engine.takeOver()
+            self.engine.takeOver(at:self.gesture.onset ?? event.timestamp)
         }
     }
 

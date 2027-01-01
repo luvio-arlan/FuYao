@@ -114,6 +114,14 @@ T05 收紧 v1 语义。桌面元素、点、窗口和选择必须引用当前观
 - 核心与智能体各自创建、独占、销毁句柄。智能体和技能调用返回的字符串由 `fuya_string_free` 释放。工作簿与报告返回的 `FuyaSheetResult` 连同错误结果都用 `fuya_sheet_free` 整体释放一次。
 - 变更契约时同步检查 [Rust 类型](../Core/crates/protocol/src/types.rs)、[Swift 解码](../apps/macos/Sources/FuYaoKit/RustCore.swift) 和 [样例](../fixtures/protocol/)。有意更新样例时才执行 `(cd Core && cargo run -p fuyaprotocol --example gen_fixtures)` 并审阅差异。
 
+#### 人工接管与投递
+
+[PlatformDelivery](../apps/macos/Sources/FuYaoKit/PlatformDelivery.swift) 将同一台宿主上的动作串行。每次按下、重复、拖动、文字片段、滚动、AX 写操作、应用启停和执行器文件更改都在调用前单独检查。准备与系统 API 不持锁。冻结与领取只争用一个短临界区。按下前构造好对应的松开事件。冻结后允许匹配当前按下序号的单次释放，不能恢复焦点、移动指针、重试或执行文件回滚。允许读取和核对此前已发出的结果。释放本身可能触发放置或应用动作，不能承诺自动撤销。后台唤醒可访问性树、用户自己打开结果副本和开发版独立滚轮探针不属于执行器动作。
+
+`userTakeover` 打开且宿主正对桌面工作时使用原有 NSEvent 监测。仅在 `CGPreflightListenEventAccess` 已通过时增加临时只听事件的 [TakeoverWatch](../apps/macos/Sources/FuYaoKit/TakeoverWatch.swift)。输入线程可以先冻结投递，再由主线程停止任务。忽略本机合成标签与面板自己的事件。不取按键值、不存移动轨迹，不为此请求权限。移动按 320 毫秒内净位移 28 像素判断，4 毫秒内的数据合并。无许可、监听失败或系统停用时仍用 NSEvent，主线程阻塞可能增加时延。实际系统调用仍可能在最后一次本机领取之后才遇到撤销。
+
+Mac 上分别在已有与没有监听许可时跑开发版练习窗口。核实按键、滚轮、拖动与双击中接管，应用内输入、慢速漂移和轻微抖动，改口、锁屏、撤掉目标 AX 权限、重启与手动继续。按下后停止要同时在接收端核对一次松开、零重按、零追点、未抢回焦点及实际终态。严禁用真实外发动作或业务文件测试。先用 `./scripts/test_portable_swift.sh --filter 'DeliveryTests|LedgerTests|TakeoverTests'` 在隔离的虚拟事件上复跑，不需要桌面权限。
+
 ### 表单约束与原文位置
 
 `fuya_skill_call` 的 `resolve` 结果可含 [form](../Core/crates/fastpath/src/control/contract.rs)。`action` 是 `preview`、`requestField`、`fill` 或 `saveDraft`。`allowSubmit` 必须为 false。`explicitLimit` 说明外层语句是否有明确的禁止提交、发送或发布约束。引号内的内容只作为数据处理。只读上限由快路和模型绑定共同检查。模型自己声明的 `origin` 不授予写权限。
@@ -200,11 +208,14 @@ v2 沿用 v1 的基础字段，加上本次进程中账本的随机 `session_id`
 | `input_submitted` | 输入入口时刻为 `data.input_ms`，Rust 返回修订时记录。语音这里只到文字进入宿主，未测人声真正结束 |
 | `observation_ready` | 已把窗口观察交给决策器。采样年龄须另看对象原始时间 |
 | `model_queued / model_request / model_first_step / model_end` | 调用准备、拿到流、解码出完整动作、解码结束或出错。每次重试有独立 `request_id`。动作队列可以先于解码结束启动 |
-| `action_dispatched / platform_submit / platform_release` | 核心通过、宿主调用平台 API 前、配对释放前。一次派发可能多次调用。平台接受时间取执行器返回，不能推断对方应用收到事件的时刻 |
+| `action_dispatched / control_claimed / control_aborted` | 核心签发、同步领取成功、领取前作废。领取前作废不计已在途 |
+| `platform_submit / platform_release` | 每个系统调用单独记 `claim_ms` 和 `submit_ms`。前者为本机领取，后者为调用边界。返回才入日志，不能用落日志时刻推断提交或应用接收。序号 `ordinal`、阶段 `part`、关联按下号 `pair` 核对重复和配对释放 |
 | `readback_begin / readback_end / observation_verified` | 每次执行器回读的真实区间与核心核验，读不到与未读有别 |
-| `stop_input / control_frozen` | 宿主进入停止函数至撤销执行任务及更新停止代次。比物理输入起点晚，不能用来宣称达到接管指标 |
+| `stop_input / control_frozen` | `input_ms` 为有效移动起点或系统输入时刻。只有可用的物理时间才标 `physical: true` 并统计 `physical_to_freeze_ms`，其他情况只测宿主处理。冻结取 `frozen_ms`，不等回执。旧日志按事件时间读 |
 | `goal_checked / answer_ready / answer_view` | 独立结果判定、宿主答案就绪、SwiftUI 回答视图挂载或更新。最后一项不证明屏幕刷新或用户已看到 |
 | `draft_oracle` | 仅开发练习窗口独立检查标题、实存状态和发送次数。所有 `loop_v2.` 场景都需要此项 |
+
+`claims_after_freeze` 与 `submissions_after_stop` 分开计数。停止前领取、停止后才调用同样不能过安全线。释放不计新投递，序号或配对有误不得通过。单动作内取最慢一次 `claim_to_submit_max_ms` 和 `release_gap_max_ms`。没有实际提交、接受、核验、硬件时刻等信息时字段留空。
 
 `model_ms` 取输入到核实时所有非预取请求区间的并集。`outside_model_ms` 再剔除明确记录的授权和确认等待。该余量可能含预取消耗、重试退避、平台或调度等待。不能等同于 CPU 时间。预取复用只测取用后的流，不推算预热成本。超时、部分完成、取消和被改口替代单列。逐动作中位数和最大值保留样本数，少于 20 个不报 P95。
 

@@ -20,6 +20,7 @@ enum DesktopSession {
 extension TaskEngine {
     /// Nothing resumes automatically. A new summon binds a fresh window.
     public func suspendDesktop() {
+        deliveryGate.freeze()
         // macOS can report lock, screen sleep and session deactivation in
         // succession. Preserve a real interruption until the next request.
         let active = walk != nil || busy || micActive || speaking || !numbers.isEmpty || consent != nil || confirmation != nil || question != nil

@@ -253,6 +253,8 @@ public final class TaskEngine {
     var stops = 0
     var skipped = Set<String>()
     /// 核心的 dispatch 只表示通过了闸门。准备、指针移动、键盘回退仍可能尚未发生。
+    @ObservationIgnored let deliveryGate = DeliveryGate()
+    @ObservationIgnored private var writer: Task<Void, Never>?
     @ObservationIgnored private var executing: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var deadlines: [UInt64: Task<Void, Never>] = [:]
     @ObservationIgnored private var risk: [String: String] = [:]
@@ -502,7 +504,6 @@ public final class TaskEngine {
         reply(.no)
         let before = pilot
         before?.cancel()
-        interruptHands()
         phase = .idle
         begin(text, source: source, submittedAt: submittedAt)
         (answer, question, recalled, route) = (nil, nil, nil, .none)
@@ -806,6 +807,7 @@ public final class TaskEngine {
     }
 
     public func reset() {
+        deliveryGate.freeze()
         basis = nil
         endWalk()
         models.runner?.reset()
@@ -861,14 +863,21 @@ public final class TaskEngine {
     // MARK: 叫停、确认、撤销
 
     private func interruptHands() {
+        deliveryGate.freeze()
         for work in executing.values { work.cancel() }
         approvalChecks.removeAll()
     }
 
     public func stop() { halt(.stop) }
 
-    private func halt(_ reason: Interruption) {
-        ledger.trace("stop_input", ["source": reason == .takeover ? "takeover" : "stop"])
+    private func halt(_ reason: Interruption, input: Double? = nil) {
+        let stop = deliveryGate.stop(input:input)
+        stops += 1
+        let source: [String:any Sendable] = ["source":reason == .takeover ? "takeover" : "stop",
+                                            "input_ms":stop.input,"physical":stop.physical]
+        ledger.trace("stop_input",source)
+        ledger.trace("control_frozen",["frozen_ms":stop.frozen])
+        interruptHands()
         ahead.drop()
         basis = nil
         LiveScene.invalidate()
@@ -882,9 +891,6 @@ public final class TaskEngine {
         voice.hush()
         onClear()
         clearNumbers()
-        interruptHands()
-        stops += 1
-        ledger.trace("control_frozen")
         pilot?.cancel()
         cancelLocalReply()
         reply(.no)
@@ -907,10 +913,10 @@ public final class TaskEngine {
         notice = interrupted(reason)
     }
 
-    public func takeOver() {
+    public func takeOver(at uptime: TimeInterval? = nil) {
         // Discard any partial spoken before the user took the mouse back.
+        halt(.takeover, input:uptime.map { $0 * 1000 })
         if micLive { dictation.newQuestion(); quietDown() }
-        halt(.takeover)
         ledger.log("user_takeover")
     }
 
@@ -1286,6 +1292,7 @@ public final class TaskEngine {
     // MARK: 与核心往来
 
     func begin(_ text: String, source: String, newTurn: Bool = true, submittedAt: Double = Ledger.now) {
+        interruptHands()
         if newTurn {
             rememberTurn()
             turnText = text
@@ -1401,6 +1408,7 @@ public final class TaskEngine {
         do {
             for c in try core.submit(event) {
                 if let submittedAt, case .revision(let id) = c {
+                    if let taskId { deliveryGate.arm(taskId, revision:id) }
                     ledger.beginRevision(id, submittedAt: submittedAt)
                 }
                 handle(c)
@@ -1479,7 +1487,15 @@ public final class TaskEngine {
             dispatches[d.actionId] = d
             edit(d.actionId) { $0.status = .running; $0.began = Ledger.now }
             ledger.dispatched(d.actionId, correlation: d.corrId)
-            executing[d.actionId] = Task { [weak self, stops] in await self?.execute(d, stops) }
+            // A cancelled action must finish releasing its input before another
+            // writer runs, including across reset or a new instruction.
+            let previous = writer
+            let next = Task<Void,Never> { [weak self, stops] in
+                await previous?.value
+                await self?.execute(d, stops)
+            }
+            writer = next
+            executing[d.actionId] = next
         case .timer(let id, let at):
             let task = taskId
             deadlines[id] = Task { [weak self] in
@@ -1535,6 +1551,7 @@ public final class TaskEngine {
         case "committed": ledger.log("observation_verified", ["action_id": s.actionId, "evidence": "readback"])
         case "needs_review", "uncertain": ledger.log("action_needs_review", ["action_id": s.actionId, "reason": s.reasonCode ?? ""])
         case "failed": ledger.log("effect_failed", ["action_id": s.actionId])
+        case "aborted" where d?.permit != nil: ledger.trace("control_aborted", ["action_id":s.actionId])
         default: break
         }
         if let checkingStop, !acting { announceInterruption(checkingStop) }
@@ -1598,7 +1615,9 @@ public final class TaskEngine {
     }
 
     func execute(_ d: CoreCommand.Dispatch, _ epoch: Int) async {
-        guard let taskId else { return }
+        guard let taskId, dispatches[d.actionId]?.corrId == d.corrId,
+              steps.first(where: { $0.id == d.actionId })?.status == .running else { return }
+        var delivery: Delivery?
         var receipt: [String: Any] = ["corrId": d.corrId, "actionId": d.actionId]
         do {
             guard epoch == stops, !Task.isCancelled,
@@ -1611,9 +1630,17 @@ public final class TaskEngine {
             }
             guard core.claim(d, at: UInt64(Ledger.now)) else { throw AX.Failure.changed }
             ledger.trace("control_claimed", ["action_id": d.actionId])
-            defer { actuator.giveBack() }
+            let work = Delivery(gate:deliveryGate,permit:permit) { [weak self] way in
+                guard let self, self.stops == epoch, self.rev == permit.instrRev, self.taskId == taskId,
+                      self.dispatches[d.actionId]?.corrId == d.corrId else { return false }
+                return self.actuator.canPost(way, for:d)
+            }
+            delivery = work
             let out = try await ledger.withDeliveryTrace(d.actionId) {
-                try await actuator.perform(d, approval: approvalChecks[d.actionId])
+                try await work.run {
+                    defer { actuator.giveBack() }
+                    return try await actuator.perform(d, approval: approvalChecks[d.actionId])
+                }
             }
             receipt["status"] = "accepted"
             receipt["undoKind"] = out.undoKind
@@ -1622,14 +1649,18 @@ public final class TaskEngine {
             ledger.log("platform_accepted", ["action_id": d.actionId, "verb": d.verb, "role": d.target.role ?? "", "way": out.way])
         } catch {
             // 动过一部分才失败，就是结果未知，不当作没发生。
+            guard taskId == self.taskId, dispatches[d.actionId]?.corrId == d.corrId else { return }
             let partly = actuator.before[d.actionId] != nil || actuator.started.contains(d.actionId)
+                || delivery?.submitted == true
             if error is CancellationError, !partly { skipped.insert(d.actionId) }
             receipt["status"] = partly ? "uncertain" : "rejected"
             receipt["detail"] = String(describing: type(of: error))
             edit(d.actionId) { step in
                 if case AX.Failure.unverifiedPoint = error { step.blockedClick = true }
                 if !partly, let f = error as? AX.Failure, f.passing { step.slipped = step.blockedClick ? .covered : .changed }
-                step.note = error is CancellationError ? L("叫停时还没动手，没有执行", "Stopped before taking action") : error.localizedDescription
+                if partly { step.note = L("操作已发出一部分，请核对结果。", "Part of the action was sent. Check the result.") }
+                else if error is CancellationError { step.note = L("叫停时还没动手，没有执行", "Stopped before taking action") }
+                else { step.note = error.localizedDescription }
             }
             ledger.log("platform_rejected", ["action_id": d.actionId, "status": partly ? "uncertain" : "rejected"])
         }

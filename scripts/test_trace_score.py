@@ -271,5 +271,75 @@ class TraceScoreTests(unittest.TestCase):
         self.assertEqual(r["hard_guarantees"]["unconsented_egress_tasks"], 1)
 
 
+class DeliveryReplayTests(unittest.TestCase):
+    @staticmethod
+    def trace():
+        t = Trace()
+        t.add(1, "intent_emitted", action_id="a")
+        d = dict(action_id="a", corr_id=1)
+        t.add(2, "action_dispatched", **d)
+        t.add(3, "control_claimed", **d)
+        t.add(10, "stop_input", source="takeover", input_ms=9)
+        t.add(11, "control_frozen", frozen_ms=10.5)
+        # An async API call begun before the user intervened may return later.
+        t.add(14, "platform_submit", claim_ms=4, submit_ms=4.5, ordinal=1, part="down", way="key", **d)
+        t.add(17, "platform_release", claim_ms=15, submit_ms=16, ordinal=2, part="up", pair=1, way="key", **d)
+        t.add(19, "platform_rejected", status="uncertain", **d)
+        t.add(20, "task_report", verified=[], needs_review=["a"], failed_or_unexecuted=[])
+        return t
+
+    def test_late_callback_is_not_a_new_submission(self):
+        r = score.score(self.trace().events)
+        self.assertEqual(r["hard_guarantee_status"], "pass")
+        rev = r["tasks"][0]["revisions"][0]
+        self.assertEqual(rev["stop_to_freeze_ms"], 1.5)
+        self.assertEqual(rev["stop_to_last_release_ms"], 7)
+        self.assertIsNone(rev["stop_to_last_submit_ms"])
+        action = rev["actions"][0]
+        self.assertEqual(action["dispatch_to_submit"], 2.5)
+        self.assertEqual(action["dispatch_to_claim"], 1)
+        self.assertEqual(action["claim_to_submit_max_ms"], .5)
+        self.assertEqual(action["release_gap_max_ms"], 1)
+
+    def test_claim_and_submit_during_stop_are_distinct(self):
+        for claimed, after in [(8,0), (10.25,0), (11,1)]:
+            with self.subTest(claimed=claimed):
+                t = self.trace()
+                t.events[6]["data"].update(claim_ms=claimed,submit_ms=12)
+                r = score.score(t.events)
+                self.assertEqual(r["hard_guarantees"]["submissions_after_stop"],1)
+                self.assertEqual(r["hard_guarantees"]["claims_after_freeze"],after)
+                self.assertEqual(r["tasks"][0]["revisions"][0]["stop_to_last_submit_ms"],3)
+
+    def test_ghost_release_bad_pair_or_incomplete_clock_cannot_pass(self):
+        for patch in ({"pair":2},{"pair":True},{"ordinal":3},{"way":"click"},{"submit_ms":18},
+                      {"claim_ms":17},{"part":"more"},{"part":"single"},{"part":"up","pair":None}):
+            with self.subTest(patch=patch):
+                t = self.trace()
+                t.events[7]["data"].update(patch)
+                self.assertNotEqual(score.score(t.events)["hard_guarantee_status"],"pass")
+        for remove in (3,6,7):
+            t = self.trace()
+            t.events.pop(remove)
+            for i, row in enumerate(t.events,1):
+                row["seq"] = i
+            self.assertNotEqual(score.score(t.events)["hard_guarantee_status"],"pass")
+
+    def test_unclaimed_command_is_not_in_flight_after_its_abort(self):
+        t = Trace()
+        t.add(1, "intent_emitted", action_id="a")
+        d = dict(action_id="a",corr_id=1)
+        t.add(2, "action_dispatched", **d)
+        t.add(3, "stop_input")
+        t.add(4, "control_frozen")
+        t.add(5, "control_aborted", **d)
+        t.add(6, "task_report", verified=[], needs_review=[], failed_or_unexecuted=["a"])
+        r = score.score(t.events)
+        self.assertEqual(r["hard_guarantee_status"],"pass")
+        rev = r["tasks"][0]["revisions"][0]
+        self.assertEqual(rev["actions"][0]["outcome"],"rejected")
+        self.assertEqual(rev["inflight_at_stop"],[])
+
+
 if __name__ == "__main__":
     unittest.main()

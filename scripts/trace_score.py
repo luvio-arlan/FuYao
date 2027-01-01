@@ -44,12 +44,12 @@ def span(events, a, b):
 
 
 REPORT = ("verified", "needs_review", "failed_or_unexecuted")
-ACTION = {"action_dispatched", "platform_submit", "platform_release", "platform_accepted",
+ACTION = {"action_dispatched", "control_claimed", "control_aborted", "platform_submit", "platform_release", "platform_accepted",
           "platform_rejected", "readback_begin", "readback_end", "observation_verified",
           "action_needs_review", "effect_failed", "cancelled_timeout"}
 MODEL = {"model_queued", "model_request", "model_first_step", "model_first_text",
          "model_first_tool", "model_ahead_used", "model_end"}
-GUARANTEES = ("dispatched_after_cancel", "submissions_after_stop", "verified_without_evidence",
+GUARANTEES = ("claims_after_freeze", "unmatched_releases", "dispatched_after_cancel", "submissions_after_stop", "verified_without_evidence",
               "false_goal_claims", "prohibited_writes", "unreported_actions", "unconsented_egress_tasks")
 
 
@@ -116,6 +116,52 @@ class TaskReplay:
                     m["status"] == "ok" and "model_request" not in m):
                 self.issues.add("incomplete model response")
 
+    def platform_call(self, a, name, logged, d):
+        """Use call time, not the time an async completion enqueued its log."""
+        release = name == "platform_release"
+        count = a["submissions"] + a["releases"] + 1
+        precise = "control_claimed" in a or any(k in d for k in ("claim_ms", "submit_ms", "ordinal", "part", "pair"))
+        if not precise:
+            return logged, None
+        grant = a.get("control_claimed")
+        claim, submit = d.get("claim_ms"), d.get("submit_ms")
+        if grant is None or not number(claim) or not number(submit) or not (
+                grant <= claim <= submit <= logged and a.get("last_post_ms", grant) <= claim):
+            self.issues.add("missing grant or invalid platform clock")
+            return logged, None
+        a["last_post_ms"] = submit
+        way, part, ordinal, pair = (d.get(k) for k in ("way", "part", "ordinal", "pair"))
+        held = a.get("held")
+        valid = identifier(ordinal) and ordinal == count and symbol(way) and (part == "up") == release
+        if part == "down" and not held and way in ("key", "click", "drag") and pair is None:
+            a["held"] = (way, ordinal)
+        elif part in ("up", "more") and identifier(pair) and held == (way, pair):
+            if release:
+                del a["held"]
+        elif part != "single" or held or pair is not None:
+            valid = False
+        if not valid:
+            self.issues.add("invalid platform sequence or pair")
+            if release:
+                self.hard["unmatched_releases"] += 1
+        metric = "release_gap_max_ms" if release else "claim_to_submit_max_ms"
+        a[metric] = max(a.get(metric, 0), submit - claim)
+        return submit, claim
+
+    def finish_posts(self, r):
+        # Physical input can be reported late. Compare even the calls recorded
+        # before the callback, with sequence order as the same-tick tie break.
+        for release, submit, claim, stopped in r.pop("posts", []):
+            if "stop" not in r:
+                continue
+            if not release and claim is not None and "control_frozen" in r and (
+                    claim > r["control_frozen"] or stopped and claim == r["control_frozen"]):
+                self.hard["claims_after_freeze"] += 1
+            if submit > r["stop"] or stopped and submit == r["stop"]:
+                self.hard["submissions_after_stop"] += int(not release)
+                key = "stop_to_last_release_ms" if release else "stop_to_last_submit_ms"
+                r[key] = max(r.get(key, 0), submit - r["stop"])
+
     def action_event(self, r, name, t, d):
         rev = r["instr_rev"]
         if "goal_checked" in r and name in ("action_dispatched", "platform_submit"):
@@ -123,9 +169,6 @@ class TaskReplay:
         aid, corr = d.get("action_id"), d.get("corr_id")
         if "stop" in r:
             self.hard["dispatched_after_cancel"] += int(name == "action_dispatched")
-            self.hard["submissions_after_stop"] += int(name == "platform_submit")
-            if name in ("platform_submit", "platform_release"):
-                r["stop_to_last_" + name.split("_")[1] + "_ms"] = t - r["stop"]
         if self.owners.get(aid) != rev or not identifier(corr):
             self.issues.add("missing intent, wrong revision or missing corr_id")
             return
@@ -138,7 +181,10 @@ class TaskReplay:
             self.issues.add("orphaned action or correlation mismatch")
             return
         if name in ("platform_submit", "platform_release"):
-            if name == "platform_submit" and ("outcome" in a or "platform_accepted" in a):
+            t, claim = self.platform_call(a, name, t, d)
+            r.setdefault("posts", []).append((name == "platform_release", t, claim, "stop" in r))
+            terminal = a.get("platform_accepted", a.get("terminal_ms"))
+            if name == "platform_submit" and terminal is not None and t >= terminal:
                 self.issues.add("submission after receipt")
             a["submissions" if name == "platform_submit" else "releases"] += 1
             a.setdefault(name, t)
@@ -158,7 +204,14 @@ class TaskReplay:
         if name in a:
             self.issues.add("duplicate action event")
         a[name] = t
-        if name == "platform_accepted":
+        if name == "control_aborted":
+            if "control_claimed" in a or a["submissions"] or "outcome" in a:
+                self.issues.add("abort after control was claimed")
+            a["outcome"] = "rejected"
+        elif name == "control_claimed":
+            if a["submissions"] or "outcome" in a or "stop" in r:
+                self.issues.add("late control claim")
+        elif name == "platform_accepted":
             if not a["submissions"] and d.get("way") not in ("there", "read"):
                 self.issues.add("missing platform submission")
         elif name == "platform_rejected":
@@ -178,10 +231,21 @@ class TaskReplay:
         elif name == "effect_failed":
             a["outcome"] = "failed"
 
+        if "outcome" in a:
+            a.setdefault("terminal_ms", t)
+
     def observe(self, r, name, t, d):
+        if name in ("stop_input", "control_frozen"):
+            at = d.get("input_ms" if name == "stop_input" else "frozen_ms", t)
+            if not number(at) or at > t or at < r["input_ms"]:
+                self.issues.add("invalid interruption clock")
+            else:
+                t = at
         if name in ("stop_input", "cancel_requested"):
             self.close(r, t, "cancelled")
         if name == "stop_input":
+            if "stop_input" not in r and d.get("physical") is True and number(d.get("input_ms")):
+                r["physical_input"] = t
             r.setdefault("stop_input", t)
         if name == "control_frozen":
             r.setdefault("control_frozen", t)
@@ -242,17 +306,24 @@ class TaskReplay:
         if "outcome" not in a or "reading" in a:
             self.issues.add("unfinished action or readback")
         a["dispatch_to_platform_accept"] = span(a, "action_dispatched", "platform_accepted")
+        if "held" in a:
+            self.issues.add("missing platform release")
         a["dispatch_to_submit"] = span(a, "action_dispatched", "platform_submit")
+        a["dispatch_to_claim"] = span(a, "action_dispatched", "control_claimed")
         a["accept_to_observed_verified"] = span(a, "platform_accepted", "observation_verified")
         if a.get("outcome") == "timeout":
             a["dispatch_to_timeout"] = span(a, "action_dispatched", "action_needs_review")
 
     def finish_revision(self, r, head, current, last):
+        self.finish_posts(r)
+        r["inflight_at_stop"] = [aid for aid in r.get("inflight_at_stop", [])
+                                 if "control_aborted" not in r["actions"][aid]]
         r["actions"] = list(r["actions"].values())
         r["requests"] = list(r["requests"].values())
         if head["scenario"].startswith("loop_v2.") and "oracle" not in r:
             self.issues.add("missing independent board observation")
         r["stop_to_freeze_ms"] = span(r, "stop_input", "control_frozen")
+        r["physical_to_freeze_ms"] = span(r, "physical_input", "control_frozen")
         if "stop_input" in r and r["stop_to_freeze_ms"] is None:
             self.issues.add("missing stop acknowledgement")
         r.setdefault("stop_to_last_submit_ms", None)
@@ -360,7 +431,8 @@ def replay(events, check_consent, median, pct):
         result = {}
         for name in ("input_to_goal_ms", "goal_to_view_ms", "user_wait_ms", "model_ms", "outside_model_ms",
                      "dispatch_to_submit", "dispatch_to_platform_accept", "accept_to_observed_verified",
-                     "dispatch_to_timeout", "readback_ms", "stop_to_freeze_ms",
+                     "dispatch_to_timeout", "dispatch_to_claim", "claim_to_submit_max_ms", "release_gap_max_ms",
+                     "readback_ms", "stop_to_freeze_ms", "physical_to_freeze_ms",
                      "stop_to_last_submit_ms", "stop_to_last_release_ms"):
             values = [e[name] for r in group for e in [r] + r["actions"] if e.get(name) is not None]
             result[name] = dict(n=len(values), median_ms=median(values), max_ms=max(values, default=None),
