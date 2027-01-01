@@ -608,19 +608,19 @@ public final class Actuator {
     /// the DOM input event to the previous editor. Use the same focus barrier
     /// for edits and restoration, including an empty string. Focusing can run
     /// page handlers, so revalidate identity, security and value afterwards.
-    /// 自绘的输入框常常收下了「聚焦」却没有反应，那就真的点进去。
+    /// 只在明确不支持聚焦时尝试点进去，仍须读回焦点。
     private func focusField(_ e: AXUIElement, in window: Window, tapping binding: Binding? = nil, valid: () -> Bool) async throws {
         func focused() -> Bool {
             Self.sameFocus(e, window.pid) || AX.attr(e, kAXFocusedAttribute) as Bool? == true
         }
         guard !focused() else { return }
         try Task.checkCancellation()
-        let result = AX.set(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        guard binding != nil || result == .success || result == .cannotComplete else { throw AX.Failure.refused }
+        let result = Self.reply(AX.set(e, kAXFocusedAttribute as CFString, kCFBooleanTrue))
+        guard result != .denied else { throw AX.Failure.refused }
         for _ in 0..<8 where !focused() {
             try await Task.sleep(for: .milliseconds(12))
         }
-        if !focused(), let binding {
+        if !focused(), result == .unsupported, let binding {
             guard try await front(e, window.pid), valid(), !AX.protected(e) else { throw AX.Failure.changed }
             try Task.checkCancellation()
             guard let point = binding.mousePoint() else { throw AX.Failure.unverifiedPoint }
@@ -628,10 +628,17 @@ public final class Actuator {
             for _ in 0..<25 where !focused() {
                 try await Task.sleep(for: .milliseconds(20))
             }
-            // 点之前刚核对过这一点就是它。应用说不出光标在哪，也不算错；写完还要读回核对。
-            if !focused(), AX.focused(window.pid) == nil, valid(), !AX.protected(e) { return }
         }
         guard focused(), valid(), !AX.protected(e) else { throw AX.Failure.changed }
+    }
+
+    private static func reply(_ result: AXError) -> FieldWrite.Reply {
+        switch result {
+        case .success: .accepted
+        case .cannotComplete, .failure: .pending
+        case .attributeUnsupported, .notImplemented: .unsupported
+        default: .denied
+        }
     }
 
     private func type(_ d: CoreCommand.Dispatch, _ into: AXUIElement?, _ window: Window, reversible: Bool) async throws -> Outcome {
@@ -643,7 +650,7 @@ public final class Actuator {
         let text = d.params["text"] ?? "", replace = d.params["replace"] == "true"
         let fence = bindings[d.actionId]?.form
         guard fence?.permits(text: text, replacing: replace) != false else { throw AX.Failure.refused }
-        if replace && text.utf8.elementsEqual(old.utf8) { typed[d.actionId] = (e, old, text); return Outcome(detail: L("内容已一致", "Already up to date")) }
+        if replace && text.utf8.elementsEqual(old.utf8) { typed[d.actionId] = (e, old, text); return Outcome(detail: L("内容已一致", "Already up to date"), way: "there") }
         try await arrive(cue(d.actionId, .type, bindings[d.actionId]?.displayFrame, "", reversible:reversible && (replace || old.isEmpty || Self.sameFocus(e, pid))))
         guard let binding = bindings[d.actionId], binding.current(), !AX.protected(e),
               fence?.sameFocus() != false, binding.initialValue?.utf8.elementsEqual(old.utf8) == true,
@@ -656,24 +663,23 @@ public final class Actuator {
         let wanted = replace ? text : Self.inserted(text, into: old, at: e)
         before[d.actionId] = .text(binding)
         typed[d.actionId] = (e, old, wanted)
-        let key = replace ? kAXValueAttribute : kAXSelectedTextAttribute
-        let result = AX.set(e, key as CFString, text as CFString)
-        // A timeout may mean that the app is still processing the first event. Never type twice.
-        if result == .cannotComplete { return Outcome(undoKind: "restore_text", way: "ax?") }
-        for _ in 0..<8 {
-            if wrote(d) { return Outcome(undoKind: "restore_text", way: "ax") }
-            try await Task.sleep(for: .milliseconds(15))
-        }
-        // Guarded forms never retry using key events, paste, or a mouse fallback.
-        guard fence == nil, AX.attr(e, kAXValueAttribute) as String? == old else { return Outcome(undoKind: "restore_text", way: "ax?") }
-        try Task.checkCancellation()
-        // 有的自绘输入框不理会「在光标处插入」，只认整栏写入。写完应该是什么样说得清，才这样写。
-        if !replace, let wanted, binding.current(), AX.set(e, kAXValueAttribute as CFString, wanted as CFString) == .success {
-            for _ in 0..<8 {
-                if wrote(d) { return Outcome(undoKind: "restore_text", way: "ax-whole") }
-                try await Task.sleep(for: .milliseconds(15))
+        let decision = try FieldWrite.choose(replace: replace, wholeKnown: wanted != nil, guarded: fence != nil) { method in
+            try Task.checkCancellation()
+            guard binding.current(), !AX.protected(e), Self.sameFocus(e, pid) else { throw AX.Failure.changed }
+            switch method {
+            case .insertion:
+                return Self.reply(AX.set(e, kAXSelectedTextAttribute as CFString, text as CFString))
+            case .value:
+                guard let wanted else { return .denied }
+                return Self.reply(AX.set(e, kAXValueAttribute as CFString, wanted as CFString))
             }
-            guard AX.attr(e, kAXValueAttribute) as String? == old else { return Outcome(undoKind: "restore_text", way: "ax?") }
+        }
+        switch decision {
+        case .observe(let method):
+            return Outcome(undoKind: "restore_text", way: !replace && method == .value ? "ax-whole" : "ax")
+        case .pending: return Outcome(undoKind: "restore_text", way: "ax?")
+        case .stop: throw AX.Failure.refused
+        case .keys: break
         }
         guard binding.current(), Self.sameFocus(e, pid), !AX.protected(e),
               onYield?() ?? true, binding.current(), Self.sameFocus(e, pid) else { throw AX.Failure.changed }
@@ -702,13 +708,8 @@ public final class Actuator {
         let match: Bool
         if let fence = bindings[d.actionId]?.form, !fence.verified() { return false }
         if let wanted = t.expected { match = now.utf8.elementsEqual(wanted.utf8) }
-        else if let text = d.params["text"], !text.isEmpty, now.utf16.count == t.old.utf16.count + text.utf16.count {
-            let i = zip(now, t.old).prefix(while: { $0 == $1 }).count
-            let prefix = t.old.prefix(i)
-            let suffix = t.old.dropFirst(i)
-            // The prefix may include a run shared by the inserted text and the old text.
-            match = prefix + text + suffix == now || now.ranges(of: text).prefix(256).contains { now.replacingCharacters(in: $0, with: "") == t.old }
-        } else { match = false }
+        else if let text = d.params["text"] { match = EditEvidence.inserted(text, into: t.old, result: now) }
+        else { match = false }
         if match, before[d.actionId] != nil { written[d.actionId] = now }
         return match
     }

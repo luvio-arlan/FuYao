@@ -82,7 +82,8 @@ extension Actuator {
         func matches() -> Bool {
             guard let anchor, anchor.current() else { return false }
             return fields.allSatisfy { e, value in
-                anchor.contains(e) && !AX.protected(e) && AX.attr(e, kAXValueAttribute) as String? == value
+                anchor.contains(e) && !AX.protected(e)
+                    && (AX.attr(e, kAXValueAttribute) as String?)?.utf8.elementsEqual(value.utf8) == true
             }
         }
     }

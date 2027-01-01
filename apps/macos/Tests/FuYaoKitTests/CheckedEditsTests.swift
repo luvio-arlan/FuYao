@@ -3,6 +3,65 @@ import XCTest
 
 @MainActor
 final class CheckedEditsTests: XCTestCase {
+    func testOnlyExplicitlyUnsupportedWritesAllowAnotherMethod() async throws {
+        for replace in [true,false] {
+            for known in [true,false] {
+                for guarded in [true,false] {
+                    for first in FieldWrite.Reply.allCases {
+                        for second in FieldWrite.Reply.allCases {
+                            var attempts = [FieldWrite.Method]()
+                            let decision = FieldWrite.choose(replace:replace, wholeKnown:known, guarded:guarded) {
+                                attempts.append($0)
+                                return attempts.count == 1 ? first : second
+                            }
+                            let next = !guarded && !replace && known && first == .unsupported
+                            let initial: FieldWrite.Method = replace ? .value : .insertion
+                            XCTAssertEqual(attempts,next ? [initial,.value] : [initial])
+                            switch next ? second : first {
+                            case .accepted: XCTAssertEqual(decision,.observe(next ? .value : initial))
+                            case .pending: XCTAssertEqual(decision,.pending)
+                            case .denied: XCTAssertEqual(decision,.stop)
+                            case .unsupported: XCTAssertEqual(decision,guarded ? .stop : .keys)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func testReadbackWithoutSelectionRequiresAnExactInsertion() async throws {
+        XCTAssertTrue(EditEvidence.inserted("ab",into:"a",result:"aba"))
+        XCTAssertTrue(EditEvidence.inserted("\u{301}",into:"e",result:"e\u{301}"))
+        XCTAssertFalse(EditEvidence.inserted("\u{212B}",into:"a",result:"a\u{C5}"))
+        XCTAssertFalse(EditEvidence.inserted("b",into:"a\u{212B}",result:"a\u{C5}b"))
+        let head = String(repeating:"ab_",count:10000)
+        XCTAssertTrue(EditEvidence.inserted("ab",into:head+"a",result:head+"aba"))
+        XCTAssertFalse(EditEvidence.inserted("ab",into:head+"a",result:head+"baa"))
+        XCTAssertFalse(EditEvidence.inserted("",into:head,result:head))
+        XCTAssertFalse(EditEvidence.inserted("ab",into:head,result:head+"abab"))
+    }
+
+    func testInsertionMatchesAnIndependentEnumerationOfOffsets() async throws {
+        func words(_ length: Int) -> [String] {
+            if length == 0 { return [""] }
+            return words(length-1).flatMap { [$0+"a",$0+"b"] }
+        }
+        for n in 0...5 {
+            for k in 1...3 {
+                let candidates = words(n+k)
+                for original in words(n) {
+                    for patch in words(k) {
+                        let possible = Set((0...n).map { String(original.prefix($0)) + patch + String(original.dropFirst($0)) })
+                        for after in candidates {
+                            XCTAssertEqual(EditEvidence.inserted(patch,into:original,result:after),possible.contains(after))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     func testNoFurtherWriteOnceAPreviousValueHasChanged() async throws {
         var values = ["", "", ""]
         let check = try await CheckedEdits.run([0, 1, 2], ready: { values[$0].isEmpty }, perform: { i in

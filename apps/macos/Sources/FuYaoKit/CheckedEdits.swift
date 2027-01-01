@@ -48,3 +48,52 @@ enum CheckedEdits {
         return result
     }
 }
+
+/// One accepted or possibly accepted write exhausts the plan. Slow
+/// readback never authorizes a different way of issuing the same input.
+enum FieldWrite {
+    enum Method { case insertion, value }
+    enum Reply: CaseIterable { case accepted, pending, unsupported, denied }
+    enum Decision: Equatable { case observe(Method), pending, stop, keys }
+
+    static func choose(replace: Bool, wholeKnown: Bool, guarded: Bool,
+                       write: (Method) throws -> Reply) rethrows -> Decision {
+        var method: Method = replace ? .value : .insertion
+        while true {
+            switch try write(method) {
+            case .accepted: return .observe(method)
+            case .pending: return .pending
+            case .denied: return .stop
+            case .unsupported:
+                guard !guarded else { return .stop }
+                guard method == .insertion, wholeKnown else { return .keys }
+                method = .value
+            }
+        }
+    }
+}
+
+enum EditEvidence {
+    /// Without an AX selection we still require one byte-exact insertion.
+    /// For an insertion at i, i bytes must match on the left and n-i on
+    /// the right. The remaining candidates form one interval. Searching
+    /// that interval handles overlap, repeated text and combining scalars.
+    static func inserted(_ text: String, into old: String, result: String) -> Bool {
+        let original = old.utf8, current = result.utf8, extra = text.utf8
+        guard !extra.isEmpty, current.count - original.count == extra.count else { return false }
+        let last = common(original, current)
+        let first = original.count - common(original.reversed(), current.reversed())
+        guard first <= last else { return false }
+        return current.prefix(last + extra.count).dropFirst(first).firstRange(of: extra) != nil
+    }
+
+    private static func common<A: Sequence, B: Sequence>(_ a: A, _ b: B) -> Int
+        where A.Element == UInt8, B.Element == UInt8 {
+        var count = 0
+        for (lhs, rhs) in zip(a, b) {
+            guard lhs == rhs else { break }
+            count += 1
+        }
+        return count
+    }
+}

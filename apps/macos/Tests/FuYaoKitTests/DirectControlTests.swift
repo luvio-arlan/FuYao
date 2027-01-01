@@ -543,6 +543,25 @@ final class DirectControlTests: XCTestCase {
         e.muteMic()
     }
 
+    func testConfirmationBindsExactBytesEvenWhenSwiftStringsCompareEqual() async throws {
+        let (_, r) = try await board()
+        r.window.makeFirstResponder(nil)
+        r.heading.stringValue = "收件人 Å"
+        let shot = await Scan.capture(getpid())
+        let raw = try XCTUnwrap(shot.elements.firstIndex { $0.label == "标题" })
+        let field = shot.refs[raw]
+        let visible: String = try XCTUnwrap(AX.attr(field,kAXValueAttribute))
+        var approval = Actuator.Approval(.current)
+        approval.fields = [(field,visible)]
+        XCTAssertTrue(approval.matches())
+        let other = visible.utf8.elementsEqual("收件人 Å".utf8) ? "收件人 \u{212B}" : "收件人 Å"
+        XCTAssertEqual(visible,other)
+        XCTAssertFalse(visible.utf8.elementsEqual(other.utf8))
+        approval.fields = [(field,other)]
+        XCTAssertFalse(approval.matches())
+        XCTAssertEqual(r.sent,0)
+    }
+
     func testNumberOnSendAlwaysRequiresConfirmation() async throws {
         let (e, r) = try await board()
         try await submit("show numbers", e)
