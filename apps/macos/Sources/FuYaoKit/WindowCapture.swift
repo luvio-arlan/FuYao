@@ -134,10 +134,3 @@ enum WindowCapture {
         NSBitmapImageRep(cgImage: frame.image).representation(using: .jpeg, properties: [.compressionFactor: 0.74])
     }
 }
-
-extension CGRect {
-    var isUsable: Bool {
-        !isNull && !isInfinite && !isEmpty && width.isFinite && height.isFinite &&
-        origin.x.isFinite && origin.y.isFinite && width > 1 && height > 1
-    }
-}

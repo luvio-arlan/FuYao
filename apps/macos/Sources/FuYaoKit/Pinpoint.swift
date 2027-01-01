@@ -124,11 +124,15 @@ extension TaskEngine {
 
     /// 两次动作之间出现过又没了的字，例如「已添加到我喜欢」。在本机认字，只把文字交给模型。
     func passing() async -> [String] {
-        let keys = actuator.gaze.flashes()
-        guard !keys.isEmpty, let shot = seenShot else { return [] }
+        guard let shot = seenShot, let sample = shot.sample,
+              shot.frames.count == shot.elements.count else { return [] }
+        let keys = actuator.gaze.flashes(in: shot)
+        guard !keys.isEmpty else { return [] }
         let secret = shot.elements.indices.filter { shot.elements[$0].secret }.map { shot.frames[$0] }
         let now = Set(seenWords.map(\.text) + shot.elements.flatMap { [$0.label, $0.value] })
         let read = await Task.detached(priority: .userInitiated) { keys.flatMap { (try? WindowWords.words($0, excluding: secret)) ?? [] } }.value
+        guard !Task.isCancelled, seenShot?.sample == sample, LiveScene.current(sample),
+              let app = actuator.workingApp, Actuator.Window(app)?.matches(shot) == true else { return [] }
         var told = Set<String>()
         // 换了页，旧页的字也会「消失」。只有零星几个的才是提示。
         let gone = read.map(\.text).filter { $0.count >= 3 && $0.contains(where: \.isLetter) && !now.contains($0) && told.insert($0).inserted }

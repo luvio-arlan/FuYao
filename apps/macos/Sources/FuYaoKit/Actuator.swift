@@ -282,7 +282,7 @@ public final class Actuator {
             let now = try await WindowWords.read(window)
             try Task.checkCancellation()
             sights[d.actionId] = now
-            gaze.mark(d.actionId)
+            gaze.mark(d.actionId, in: window)
             let still = around[d.actionId].map { !WindowWords.changed(from: $0, to: now) } ?? (now.filter(word.matches).count == 1)
             let spot = CGPoint(x: word.rect.midX, y: word.rect.midY)
             guard still, binding.current(), approval?.matches() != false else { throw AX.Failure.changed }
@@ -306,7 +306,7 @@ public final class Actuator {
             prints[d.actionId] = await Scan.baseline(pid, rest: rest?.pid == pid ? rest?.print : nil)
             // 双击多半是打开或播放，控件往往不变，画面上的字才会变。
             if painted == pid || d.verb == "click" && !Self.plain(d), WindowCapture.allowed { sights[d.actionId] = try? await WindowWords.read(window) }
-            if painted == pid { gaze.mark(d.actionId) }
+            if painted == pid { gaze.mark(d.actionId, in: window) }
         }
         try await arrive(due)
         guard binding.current(), approval?.matches() != false else { throw AX.Failure.changed }

@@ -2210,3 +2210,60 @@ fn draft_with_a_submission_ban_cannot_use_an_unbound_or_modified_click() {
         );
     }
 }
+
+#[test]
+fn sampled_publication_anchors_raw_position_before_a_reorder() {
+    let mut b = Bot::new(Dialect::Chat, "http://localhost:1/v1");
+    let take = |b: &mut Bot, id, labels: [&str; 2]| {
+        let snap = Snapshot {
+            app: "Forms".into(),
+            window: "Table".into(),
+            elements: labels
+                .into_iter()
+                .map(|name| Raw {
+                    label: name.into(),
+                    ident: name.into(),
+                    edit: true,
+                    role: "AXTextField".into(),
+                    shown: true,
+                    enabled: true,
+                    ..Default::default()
+                })
+                .collect(),
+            partial: false,
+        };
+        b.0.observe_sample(
+            &snap,
+            fuyaprotocol::SceneSample {
+                frame_id: id,
+                captured_at: id + 1000,
+                instance: 77,
+                window_id: "opaque-doc".into(),
+                mask_rev: 1,
+                focus_epoch: 1,
+            },
+        )
+        .unwrap();
+    };
+    take(&mut b, 1, ["City", "Street"]);
+    b.go(json!({"op":"begin","text":"Enter Oak for Street","fresh":true,"screen":true}));
+    let body = b.body().to_string();
+    assert!(body.contains("Street"));
+    assert!(!body.contains("opaque-doc"));
+    let step = json!({"op":"bind","step":{"do":"type","text":"Oak","target":"e2","issuedRaw":0}});
+    let first = b.go(step.clone());
+    assert_eq!(first["target"]["raw"], 1);
+    assert_eq!(first["issuedRaw"], 1);
+    assert_eq!(first["issuedSample"]["frameId"], 1);
+    take(&mut b, 2, ["Street", "City"]);
+    let moved = b.go(step.clone());
+    assert_eq!(moved["target"]["raw"], 0);
+    assert_eq!(moved["issuedRaw"], 1);
+    assert_eq!(moved["sample"]["frameId"], 2);
+    assert_eq!(moved["issuedSample"]["frameId"], 1);
+    b.go(json!({"op":"results","items":[{"id":"a","text":"Changed"}],"screen":true}));
+    b.body();
+    let new = b.go(step);
+    assert_eq!(new["issuedRaw"], 0);
+    assert_eq!(new["issuedSample"]["frameId"], 2);
+}

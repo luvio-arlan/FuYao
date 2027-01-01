@@ -119,6 +119,7 @@ name = "fuyaagent"
 version = "0.1.0"
 dependencies = [
  "fuyacontrol",
+ "fuyaprotocol",
  "serde",
  "serde_json",
 ]

@@ -50,3 +50,14 @@ final class WindowIdentityTests: XCTestCase {
         XCTAssertTrue(Scan.Print(windows: 0).changed(from: start))
     }
 }
+
+extension WindowIdentityTests {
+    func testOpaqueKeyAlsoChangesForTitleOrProcessReuse() {
+        var next = first
+        next.instance = 2
+        XCTAssertNotEqual(next.localKey, first.localKey)
+        let renamed = WindowIdentity(pid: first.pid, handle: first.handle, title: "Other", document: first.document)
+        XCTAssertNotEqual(renamed.localKey, first.localKey)
+        XCTAssertFalse(renamed.localKey.contains("Other"))
+    }
+}

@@ -95,9 +95,9 @@ struct Motion: Sendable {
 /// 以后接实时看视频的模型，也从这里取画面。
 @MainActor
 final class Gaze {
-    private let feed = Feed()
+    private var feed = Feed()
     private var stream: SCStream?
-    private var target: (pid: pid_t, bounds: CGRect)?
+    private var target: (window: Actuator.Window, bounds: CGRect)?
     private var opening: Task<Void, Never>?
     private var closing: Task<Void, Never>?
     private var marks: [String: Motion.Mark] = [:]
@@ -107,14 +107,20 @@ final class Gaze {
     func watch(_ window: Actuator.Window) {
         closing?.cancel()
         guard WindowCapture.allowed, let bounds = AX.frame(window.window), bounds.isUsable else { return close() }
-        if let target, target == (window.pid, bounds), stream != nil || opening != nil { return }
+        if let target, target.window.identity == window.identity, CFEqual(target.window.window, window.window),
+           target.bounds == bounds, stream != nil || opening != nil { return }
         close()
-        target = (window.pid, bounds)
+        target = (window, bounds)
+        // Each stream owns a different sink. A final callback or stop error from a
+        // retired SCStream cannot supply pixels or reset the new window's motion.
+        feed = Feed()
         opening = Task { [weak self, feed] in
+            defer { if self?.feed === feed { self?.opening = nil } }
             guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true), !Task.isCancelled else { return }
             let all = content.windows
             let list = all.map { WindowCapture.Candidate(pid: $0.owningApplication?.processID ?? -1, frame: $0.frame, title: $0.title ?? "", layer: $0.windowLayer) }
-            guard let i = WindowCapture.match(list, pid: window.pid, frame: bounds, title: window.title) else { return }
+            guard let i = WindowCapture.match(list, pid: window.pid, frame: bounds, title: window.title),
+                  window.current(), AX.frame(window.window) == bounds else { return }
             let c = SCStreamConfiguration(), k = min(1, 1440 / max(bounds.width, bounds.height))
             (c.width, c.height) = (max(1, Int(bounds.width * k)), max(1, Int(bounds.height * k)))
             c.minimumFrameInterval = CMTime(value: 1, timescale: 12)
@@ -123,9 +129,9 @@ final class Gaze {
             let s = SCStream(filter: SCContentFilter(desktopIndependentWindow: all[i]), configuration: c, delegate: feed)
             feed.reset()
             guard (try? s.addStreamOutput(feed, type: .screen, sampleHandlerQueue: feed.queue)) != nil, (try? await s.startCapture()) != nil else { return }
-            guard !Task.isCancelled, let self else { return s.stopCapture { _ in } }
+            guard !Task.isCancelled, let self, self.feed === feed, window.current(),
+                  AX.frame(window.window) == bounds else { return s.stopCapture { _ in } }
             self.stream = s
-            self.opening = nil
         }
     }
 
@@ -156,20 +162,29 @@ final class Gaze {
         while !Task.isCancelled, Ledger.now - begun < atMost, feed.still() < still { try? await Task.sleep(for: .milliseconds(30)) }
     }
 
-    func mark(_ id: String) { if watching { marks[id] = feed.mark() } }
+    func mark(_ id: String, in window: Actuator.Window) {
+        guard watching, let target, target.window.identity == window.identity,
+              CFEqual(target.window.window, window.window), target.bounds == AX.frame(window.window) else { return }
+        marks[id] = feed.mark()
+    }
     func drop(_ id: String) { marks[id] = nil }
 
     /// 这一下以后变了的地方。没有在看就返回 nil，由别的办法去核对。
     func effect(_ id: String, aimed: CGRect?) -> CGRect? {
-        guard watching, let m = marks[id], let b = target?.bounds else { return nil }
+        guard watching, let m = marks[id], let target, target.window.current(),
+              target.bounds == AX.frame(target.window.window) else { return nil }
+        let b = target.bounds
         let inside = aimed.map { CGRect(x: ($0.minX - b.minX) / b.width, y: ($0.minY - b.minY) / b.height, width: $0.width / b.width, height: $0.height / b.height) }
         return feed.effect(m, inside)
     }
 
     /// 出现过又消失了的画面，比如一闪而过的提示。取走就没有了。
-    func flashes() -> [WindowCapture.Frame] {
-        guard let b = target?.bounds else { return [] }
-        return feed.takeKeys().map { WindowCapture.Frame(image: $0, bounds: b, id: 0) }
+    func flashes(in shot: Scan.Shot) -> [WindowCapture.Frame] {
+        let images = feed.takeKeys()
+        guard !images.isEmpty, !shot.partial, WindowCapture.allowed, let target,
+              target.window.matches(shot), target.window.current(),
+              target.bounds == shot.frames.first, target.bounds == AX.frame(target.window.window) else { return [] }
+        return images.map { WindowCapture.Frame(image: $0, bounds: target.bounds, id: 0) }
     }
 
     private final class Feed: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {

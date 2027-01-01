@@ -40,14 +40,20 @@ final class Brain {
     }
 
     func observe(_ frame: ObservationFrame) throws -> [String: Any] {
-        try frame.bytes.withUnsafeBufferPointer {
+        let result = try frame.bytes.withUnsafeBufferPointer {
             try envelope(fuya_agent_observe(handle, $0.baseAddress, $0.count))
         }
+        if let sample = frame.sample, !sample.agrees(with: result["sample"]) {
+            throw ObservationFrame.Invalid.sample
+        }
+        return result
     }
 
+    #if !FUYAO_PORTABLE
     func observe(_ shot: Scan.Shot) throws -> [String: Any] {
         try observe(ObservationFrame(shot))
     }
+    #endif
 
     /// 网络收到多少就送多少，换回事件。
     func feed(_ data: Data) -> [[String: Any]] {

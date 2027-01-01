@@ -143,7 +143,7 @@ xvfb-run -a python3 -B scripts/probe_webkit.py --checker "$out/check" --strict
 ./scripts/click_check.sh --blur
 ```
 
-### FYO1 窗口观察帧
+### FYO1 与 FYO2 窗口观察帧
 
 [Swift 编码](../apps/macos/Sources/FuYaoKit/ObservationFrame.swift) 与 [Rust 解析](../Core/crates/ffi/src/observation.rs) 通过 `fuya_agent_observe` 交换借用字节。所有多字节整数用小端序，字符串是 `u32` 字节数加 UTF-8 数据，无 NUL 尾符。
 
@@ -151,6 +151,15 @@ xvfb-run -a python3 -B scripts/probe_webkit.py --checker "$out/check" --strict
 2. 每个节点依次写父索引 `u32`、标志 `u8`、角色字符串。无父节点写 0，否则写已出现父节点的零基序号加一。
 3. 标志从低到高依次是 enabled、press、edit、focused、secret、shown、place。最高位必须为零。仅在 shown 且非 secret 时追加 label、value、ident 三个字符串。
 4. 有 place 时追加 x、y、宽、高四个 `u16`，以窗口左上角为原点，每项为 0 到 1000 的相对值。整帧最多 32 MiB、65,536 个节点、每个字符串最多 1 MiB。解析器拒绝尾随字节。
+
+实时窗口走 `FYO2`。签名替换最后一位，节点格式不变。节点末尾依次加 `frameId / capturedAt / instance / focusEpoch` 四个正 `u64` 和遮罩格式 `maskRev = 1` 一个 `u32`，共 36 字节。原窗口键是 1 到 128 字节的本机代号，只允许 ASCII 字母、数字、短横线和下划线。宿主仍用保留的进程、AX 对象、原始窗口标题和文档身份比较，不能用散列值代替对象相等。实例代号由当前宿主给运行中的应用分配。焦点代次在观察到切换、消失或中断时变化。两次观察之间的瞬时切换仍依赖接管信号。
+
+`capturedAt` 使用本机单调毫秒，取实际读树的起点。重试不能回填发送时间。用识字补完树时递增帧号，保留原采样时间和代次。智能体拒绝旧帧、时间倒退、未知格式和不完整帧。无窗口的空观察可走 FYO1，不能回退帧号。宿主检查 `observe.ok.sample` 和 `bind.ok.sample`。绑定另返回请求发出时的 `issuedSample`、目标槽位 `issuedRaw`，拖拽时也检查 `issuedOnto`。允许同一系统对象换序，换成同名的另一个对象则重读。以上票据只留在宿主和核心之间。v2 日志 `scene_compared` 只记录 matched 或 mismatch，不保存标识符或窗口内容。旧核心拒收新帧时终止该次操作。
+
+```sh
+# Linux 或 macOS 安装 Swift 6.2+ 后，用发布构建测 Swift 编码、FFI 和本机返回值检查
+FUYAO_TEST_PROFILE=release FUYAO_MEASURE_SCENE=1 ./scripts/test_portable_swift.sh
+```
 
 本机推理另用 [私有管道](../apps/local/main.cpp)。每帧是一个类型字节、**大端序** `u32` 长度和最多 2 MiB 的内容。冷启动握手 `H` 携带 `FY01`（数字 0），随后 `Q` 请求，`S` 状态、`D` 流片段、`E` 结束或 `F` 失败。取消会回收子进程。见 [LocalRunner.swift](../apps/macos/Sources/FuYaoKit/LocalRunner.swift)。
 

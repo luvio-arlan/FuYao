@@ -115,3 +115,26 @@ final class RevealTests: XCTestCase {
         XCTAssertEqual(seen, ["搜索音乐", "Play all"])
     }
 }
+
+extension RevealTests {
+    func testProviderBasisTracksAXObjectsAcrossRawSlotReuse() {
+        var s = shot()
+        s.windowRef = s.refs[0]
+        var clock = SceneClock<Int>()
+        s.sample = clock.capture(instance: 1, window: "fixture", focus: 1, at: 100)
+        for i in [2,3] {
+            s.elements.append(.init(role: "AXButton", label: "选择", press: true))
+            s.refs.append(AXUIElementCreateApplication(pid_t(i)))
+        }
+        let request = Basis(s, [], pictured: false)
+        var moved = s
+        moved.refs.swapAt(1,2)
+        moved.sample = clock.capture(instance: 1, window: "fixture", focus: 1, at: 101)
+        let reply: [String:Any] = ["issuedSample": s.sample!.json, "sample": moved.sample!.json, "verb": "click",
+                                   "issuedRaw": 1, "target": ["raw": 2]]
+        XCTAssertTrue(request.matches(reply, shot: moved, words: []))
+        moved.refs[2] = AXUIElementCreateApplication(4)
+        XCTAssertFalse(request.matches(reply, shot: moved, words: []))
+        XCTAssertFalse(request.matches(reply, shot: s, words: []))
+    }
+}

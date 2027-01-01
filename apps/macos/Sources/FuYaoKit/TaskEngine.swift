@@ -806,6 +806,7 @@ public final class TaskEngine {
     }
 
     public func reset() {
+        basis = nil
         endWalk()
         models.runner?.reset()
         reading = nil
@@ -869,7 +870,9 @@ public final class TaskEngine {
     private func halt(_ reason: Interruption) {
         ledger.trace("stop_input", ["source": reason == .takeover ? "takeover" : "stop"])
         ahead.drop()
-        actuator.gaze.linger()
+        basis = nil
+        LiveScene.invalidate()
+        actuator.gaze.close()
         reportReading = nil
         spokenReportTurn = nil
         cancelReport()

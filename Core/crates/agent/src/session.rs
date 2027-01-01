@@ -218,6 +218,10 @@ pub struct Agent {
     scope: Disclosure,
     agreed: Disclosure,
     window_key: String,
+    // 不进入提示词、工具结果或对话历史。
+    sample: Option<fuyaprotocol::SceneSample>,
+    issued_sample: Option<fuyaprotocol::SceneSample>,
+    last_frame: (u64, u64),
     habits: Habits,
     stall: u32,
     /// An annotation does not give the annotated element keyboard focus.
@@ -258,9 +262,30 @@ impl Agent {
     /// A parsed platform observation and a JSON observation go through the
     /// same state transition. Neither method can authorize a desktop action.
     pub fn observe(&mut self, snapshot: &crate::Snapshot, window_key: String) -> Value {
+        self.sample = None;
         self.window_key = window_key;
         let changed = self.scene.observe(snapshot, &self.window_key);
         json!({"changed": changed, "count": self.scene.len(), "focus": self.scene.focus()})
+    }
+
+    /// FYO2. 先检查时序再更新可见节点、已公开编号和宿主侧票据。
+    pub fn observe_sample(
+        &mut self,
+        snapshot: &crate::Snapshot,
+        sample: fuyaprotocol::SceneSample,
+    ) -> Result<Value, &'static str> {
+        if !sample.valid() {
+            return Err("invalid_observation");
+        }
+        if sample.frame_id <= self.last_frame.0 || sample.captured_at < self.last_frame.1 {
+            return Err("stale_observation");
+        }
+        self.last_frame = (sample.frame_id, sample.captured_at);
+        let key = format!("{}:{}", sample.instance, sample.window_id);
+        let mut reply = self.observe(snapshot, key);
+        reply["sample"] = json!(sample);
+        self.sample = Some(sample);
+        Ok(reply)
     }
 
     pub fn call(&mut self, input: &str) -> String {
@@ -415,6 +440,7 @@ impl Agent {
         let old = std::mem::take(self);
         *self = Self {
             profile: old.profile,
+            last_frame: old.last_frame,
             trusted: old.trusted,
             watches: old.watches,
             mask: old.mask,
@@ -427,6 +453,7 @@ impl Agent {
             self.menus = old.menus;
             self.scene = old.scene;
             self.window_key = old.window_key;
+            self.sample = old.sample;
             self.scene.unsay();
         }
     }
@@ -738,6 +765,7 @@ impl Agent {
                 };
                 let r = wire::request(p, system, tools, &self.turns);
                 self.scene.issue();
+                self.issued_sample.clone_from(&self.sample);
                 self.decoder = Some(Decoder::new(p));
                 // Local envelope only. No consent token or audit metadata is
                 // serialized inside the provider's request body or headers.
@@ -784,7 +812,19 @@ impl Agent {
                 Value::Null
             }
             Op::Bind { step } => {
-                let bound = self.bind(&step)?;
+                let mut bound = self.bind(&step)?;
+                if let Some(sample) = &self.sample {
+                    bound["sample"] = json!(sample);
+                    if let Some(issued) = &self.issued_sample {
+                        bound["issuedSample"] = json!(issued);
+                        if let Some(id) = bound["target"]["id"].as_str() {
+                            bound["issuedRaw"] = json!(self.scene.issued_raw(id));
+                        }
+                        if bound["params"]["onto"].is_string() {
+                            bound["issuedOnto"] = json!(self.scene.issued_raw(s(&step, "onto")));
+                        }
+                    }
+                }
                 if bound["verb"] == "point" {
                     self.pointed = true;
                 }

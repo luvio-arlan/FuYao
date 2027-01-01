@@ -85,7 +85,7 @@ void fuya_agent_destroy(FuyaAgentHandle *handle);
 /* {"op":...} 进，{"ok":...} 或 {"error":...} 出。 */
 char *fuya_agent_call(FuyaAgentHandle *handle, const char *ptr, size_t len);
 /* Optional in-process equivalent of {"op":"observe"} for large views.
- * FYO1 layout in Docs/ENGINEERING.md. No pointer in the frame. Borrows the
+ * FYO1 and FYO2 layouts in Docs/ENGINEERING.md. No pointer in the frame. Borrows the
  * bytes for this call only. JSON reply uses fuya_string_free as usual. */
 char *fuya_agent_observe(FuyaAgentHandle *handle, const uint8_t *ptr, size_t len);
 /* 网络收到的字节原样送入，任意切分均可；返回事件数组。 */

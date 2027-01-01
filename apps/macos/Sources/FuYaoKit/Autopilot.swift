@@ -207,6 +207,7 @@ extension TaskEngine {
     }
 
     private func finishRun() {
+        basis = nil
         if answer?.text.isEmpty == true { answer = nil }
         if answer == nil, question == nil, let sheet = verifiedSheet {
             answer = Answer(text: sheet.summary, outcome: .done)
@@ -857,6 +858,8 @@ extension TaskEngine {
             guard short else { return nil }
             if fork == nil { actuator.gaze.watch(window) }
         }
+        guard let original = full.sample, let extended = LiveScene.enrich(original) else { throw AX.Failure.changed }
+        full.sample = extended
         let prepared = try await PreparedScene.prepare(full, words: rest)
         let last = try (fork ?? brain).observe(prepared.frame)
         guard fork == nil else { ahead.painted = true; return last }
@@ -945,6 +948,11 @@ extension TaskEngine {
         if r["verb"] as? String == "clarify" { throw ControlClarification(r) }
         let t = r["target"] as? [String: Any]
         let verb = r["verb"] as? String ?? ""
+        if Actuator.semanticVerbs.contains(verb) || verb == "point" {
+            let agrees = seenShot.map { basis?.matches(r, shot: $0, words: seenWords) == true } ?? false
+            ledger.trace("scene_compared", ["outcome": agrees ? "matched" : "mismatch"])
+            guard agrees else { throw AX.Failure.changed }
+        }
         let params = r["params"] as? [String: String] ?? [:]
         return Bound(
             verb: verb,

@@ -12,6 +12,7 @@ use std::{
 pub(super) struct Entry {
     // The id already captures the role, identifier, title and parent chain.
     // Retain the unabridged value too. Focus changes alone are expected.
+    raw: usize,
     value: Arc<str>,
     press: bool,
     edit: bool,
@@ -45,6 +46,7 @@ impl Publication {
         (
             n.id,
             (n.enabled && n.shown && !n.secret).then(|| Entry {
+                raw: n.raw,
                 value: Arc::from(n.value.as_str()),
                 press: n.press,
                 edit: n.edit,
@@ -110,9 +112,31 @@ impl Scene {
     pub(crate) fn issue(&mut self) {
         let p = &mut self.publication;
         p.pending.clear();
-        p.issued
-            .get_or_insert_with(HashMap::new)
-            .clone_from(&p.next);
+        let issued = p.issued.get_or_insert_with(HashMap::new);
+        issued.clear();
+        // A delta may omit an unchanged control that moved to another raw slot.
+        // Freeze positions at issue time, never at the next bind or last delta.
+        for n in &self.nodes {
+            if let Some(entry) = p.next.get(&n.id).filter(|e| e.matches(n)) {
+                issued.insert(
+                    n.id,
+                    Entry {
+                        raw: n.raw,
+                        ..entry.clone()
+                    },
+                );
+            }
+        }
+    }
+
+    pub(crate) fn issued_raw(&self, id: &str) -> Option<usize> {
+        let node = self.node(id)?;
+        self.publication
+            .issued
+            .as_ref()?
+            .get(&node.id)
+            .filter(|e| e.matches(node))
+            .map(|e| e.raw)
     }
 
     /// Targetless type is allowed only in the same published, unchanged

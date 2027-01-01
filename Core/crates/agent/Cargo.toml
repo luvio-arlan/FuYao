@@ -16,6 +16,7 @@ expect_used = "deny"
 panic = "deny"
 
 [dependencies]
+fuyaprotocol = { path = "../protocol" }
 fuyacontrol = { path = "../control" }
 serde.workspace = true
 serde_json.workspace = true

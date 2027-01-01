@@ -22,10 +22,41 @@ struct Audit {
 struct Basis {
     /// 那时给它看过画面。
     let pictured: Bool
+    private let original: Scan.Shot
+    private let visual: [WindowWords.Word]
     private let window: String, size: CGSize, names: Set<String>
 
     init(_ shot: Scan.Shot, _ words: [WindowWords.Word], pictured: Bool) {
+        original = shot
+        visual = words
         (window, size, names, self.pictured) = (shot.windowKey, shot.frames.first?.size ?? .zero, Self.names(shot, words), pictured)
+    }
+
+    /// The Rust publication knows which stable ID occupied which slot at request
+    /// time. Only the host can check that the AX objects behind both slots agree.
+    func matches(_ reply: [String: Any], shot: Scan.Shot, words: [WindowWords.Word]) -> Bool {
+        guard let issued = original.sample, issued.agrees(with: reply["issuedSample"]),
+              let live = shot.sample, live.agrees(with: reply["sample"]),
+              !original.stale, !shot.stale, live.instance == issued.instance, live.windowId == issued.windowId,
+              let before = original.windowRef, let now = shot.windowRef, CFEqual(before,now) else { return false }
+        func same(_ old: Int?, _ new: Int) -> Bool {
+            guard let old, old >= 0, new >= 0 else { return false }
+            if original.elements.indices.contains(old) {
+                return original.refs.indices.contains(old) && shot.refs.indices.contains(new)
+                    && shot.elements.indices.contains(new) && CFEqual(original.refs[old], shot.refs[new])
+            }
+            let a = old - original.elements.count, b = new - shot.elements.count
+            return visual.indices.contains(a) && words.indices.contains(b) && visual[a].matches(words[b])
+        }
+        if let raw = (reply["target"] as? [String: Any])?["raw"] as? Int {
+            guard same(reply["issuedRaw"] as? Int, raw) else { return false }
+        } else if let verb = reply["verb"] as? String, verb == "type" || verb == "press_key" {
+            guard live.focusEpoch == issued.focusEpoch else { return false }
+        }
+        if let end = (reply["params"] as? [String: String])?["onto"] {
+            guard let raw = Int(end), same(reply["issuedOnto"] as? Int, raw) else { return false }
+        }
+        return true
     }
 
     private static func names(_ shot: Scan.Shot, _ words: [WindowWords.Word]) -> Set<String> {

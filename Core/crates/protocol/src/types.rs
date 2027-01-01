@@ -161,6 +161,37 @@ pub struct TimerFired {
     pub ts: MonoMs,
 }
 
+/// 仅在进程内流转的采样票据。窗口键是本次宿主会话内的代号，不含标题或路径。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SceneSample {
+    pub frame_id: u64,
+    pub captured_at: MonoMs,
+    pub instance: u64,
+    pub focus_epoch: u64,
+    pub mask_rev: u32,
+    pub window_id: String,
+}
+
+impl SceneSample {
+    pub fn valid(&self) -> bool {
+        self.frame_id > 0
+            && self.captured_at > 0
+            && self.instance > 0
+            && self.focus_epoch > 0
+            && self.mask_rev == 1
+            && (1..=128).contains(&self.window_id.len())
+            && self
+                .window_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    }
+
+    pub fn follows(&self, old: &Self) -> bool {
+        self.frame_id > old.frame_id && self.captured_at >= old.captured_at
+    }
+}
+
 // ───────────────────────────── 动作意图 ─────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

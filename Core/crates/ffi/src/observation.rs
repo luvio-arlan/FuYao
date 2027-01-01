@@ -3,6 +3,7 @@
 //! Finish checking the entire frame before mutating the agent.
 use crate::{FuyaAgentHandle, agent_reply};
 use fuyaagent::{Raw, Snapshot};
+use fuyaprotocol::SceneSample;
 use std::ffi::c_char;
 
 const MAX_FRAME: usize = 32 * 1024 * 1024;
@@ -21,6 +22,10 @@ impl<'a> Reader<'a> {
         self.take(1)?.first().copied()
     }
 
+    fn long(&mut self) -> Option<u64> {
+        Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+
     fn integer(&mut self) -> Option<usize> {
         let n = u32::from_le_bytes(self.take(4)?.try_into().ok()?);
         usize::try_from(n).ok()
@@ -35,11 +40,13 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn parse(bytes: &[u8]) -> Option<(Snapshot, String)> {
+fn parse(bytes: &[u8]) -> Option<(Snapshot, String, Option<SceneSample>)> {
     let mut input = Reader(bytes);
-    if input.take(4)? != b"FYO1" {
-        return None;
-    }
+    let sampled = match input.take(4)? {
+        b"FYO1" => false,
+        b"FYO2" => true,
+        _ => return None,
+    };
     let count = input.integer()?;
     let partial = match input.byte()? {
         0 => false,
@@ -88,6 +95,18 @@ fn parse(bytes: &[u8]) -> Option<(Snapshot, String)> {
         }
         elements.push(node);
     }
+    let sample = if sampled {
+        Some(SceneSample {
+            frame_id: input.long()?,
+            captured_at: input.long()?,
+            instance: input.long()?,
+            focus_epoch: input.long()?,
+            mask_rev: u32::from_le_bytes(input.take(4)?.try_into().ok()?),
+            window_id: key.clone(),
+        })
+    } else {
+        None
+    };
     if !input.0.is_empty() {
         return None;
     }
@@ -99,10 +118,11 @@ fn parse(bytes: &[u8]) -> Option<(Snapshot, String)> {
             partial,
         },
         key,
+        sample,
     ))
 }
 
-/// Accept one bounded FYO1 observation and return the usual JSON envelope.
+/// Accept one bounded FYO1 or FYO2 observation and return the usual JSON envelope.
 ///
 /// # Safety
 /// The handle is null or live and exclusively held by this caller. For
@@ -120,9 +140,16 @@ pub unsafe extern "C" fn fuya_agent_observe(
         }
         // SAFETY: len is bounded and the caller lends a readable byte slice.
         let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
-        let Some((snapshot, key)) = parse(bytes) else {
+        let Some((snapshot, key, sample)) = parse(bytes) else {
             return INVALID.to_owned();
         };
-        serde_json::json!({"ok":agent.observe(&snapshot,key)}).to_string()
+        match sample {
+            None => serde_json::json!({"ok":agent.observe(&snapshot,key)}),
+            Some(s) => match agent.observe_sample(&snapshot, s) {
+                Ok(value) => serde_json::json!({"ok":value}),
+                Err(e) => serde_json::json!({"error":e}),
+            },
+        }
+        .to_string()
     })
 }

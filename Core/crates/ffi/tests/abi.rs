@@ -422,3 +422,117 @@ fn unpolled_commands_survive_foreign_events_but_not_local_cancellation() {
         unsafe { fuya_core_destroy(h) };
     }
 }
+
+#[test]
+fn sampled_frame_roundtrips_locally_and_rejects_replays_atomically() {
+    use serde_json::{Value, json};
+    let take = |p: *mut std::ffi::c_char| {
+        assert!(!p.is_null());
+        let out = unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_owned();
+        unsafe { fuyaffi::fuya_string_free(p) };
+        serde_json::from_str::<Value>(&out).unwrap()
+    };
+    let agent = fuyaffi::fuya_agent_create();
+    let observe = |frame: &[u8]| {
+        take(unsafe { fuyaffi::fuya_agent_observe(agent, frame.as_ptr(), frame.len()) })
+    };
+    let call = |op: Value| {
+        let s = op.to_string();
+        take(unsafe { fuyaffi::fuya_agent_call(agent, s.as_ptr().cast(), s.len()) })
+    };
+    let packet = |id: u64, at: u64, key: &str| {
+        let mut frame = b"FYO2".to_vec();
+        frame.extend(1u32.to_le_bytes());
+        frame.push(0);
+        let string = |dst: &mut Vec<u8>, s: &str| {
+            dst.extend((s.len() as u32).to_le_bytes());
+            dst.extend(s.as_bytes());
+        };
+        for s in ["表单", "练习", key] {
+            string(&mut frame, s);
+        }
+        frame.extend(0u32.to_le_bytes());
+        frame.push(45);
+        for s in ["AXTextField", "姓名", "旧", "editor"] {
+            string(&mut frame, s);
+        }
+        for n in [id, at, 663_114_761, 42] {
+            frame.extend(n.to_le_bytes());
+        }
+        frame.extend(1u32.to_le_bytes());
+        frame
+    };
+    let sample = json!({"frameId":9,"capturedAt":3700,"instance":663114761,"focusEpoch":42,"maskRev":1,"windowId":"secretlocal"});
+    let frame = packet(9, 3700, "secretlocal");
+    let initial = observe(&frame);
+    assert_eq!(initial["ok"]["sample"], sample, "{initial}");
+    assert_eq!(initial["ok"]["changed"], true);
+    let fresh = packet(10, 3701, "secretlocal");
+    for n in 0..fresh.len() {
+        assert_eq!(observe(&fresh[..n])["error"], "invalid_observation", "{n}");
+    }
+    for mut broken in [
+        packet(0, 3701, "other"),
+        packet(10, 3701, ""),
+        packet(10, 3701, "bad key"),
+        packet(10, 3701, &"x".repeat(129)),
+    ] {
+        assert_eq!(observe(&broken)["error"], "invalid_observation");
+        broken.push(0);
+        assert_eq!(observe(&broken)["error"], "invalid_observation");
+    }
+    for offset in [1, 4, 12, 20, 28, 36] {
+        let mut bad = fresh.clone();
+        let n = bad.len();
+        bad[n - offset] = if offset == 1 { 0xff } else { 0 };
+        if offset == 20 || offset == 28 {
+            bad[n - offset..n - offset + 8].fill(0);
+        }
+        assert_eq!(
+            observe(&bad)["error"],
+            "invalid_observation",
+            "offset {offset}"
+        );
+    }
+    for old in [
+        packet(9, 3702, "other"),
+        packet(11, 3600, "other"),
+        frame.clone(),
+    ] {
+        assert_eq!(observe(&old)["error"], "stale_observation");
+    }
+    let bind = json!({"op":"bind","step":{"do":"open_app","app":"Calendar"}});
+    assert_eq!(call(bind.clone())["ok"]["sample"], sample);
+    assert_eq!(observe(&fresh)["ok"]["changed"], false);
+    assert_eq!(call(bind)["ok"]["sample"]["frameId"], 10);
+    call(
+        json!({"op":"configure","profile":{"id":"t","dialect":"chat","baseUrl":"https://example.invalid","model":"test","vision":false,"plan":false},"trusted":true}),
+    );
+    call(json!({"op":"begin","text":"查看姓名","fresh":true,"screen":true}));
+    let result = call(json!({"op":"request"}));
+    assert!(result["ok"].is_object(), "{result}");
+    let request = result.to_string();
+    for marker in [
+        "secretlocal",
+        "663114761",
+        "frameId",
+        "focusEpoch",
+        "maskRev",
+    ] {
+        assert!(!request.contains(marker), "{marker}");
+    }
+    // A v1 empty window can clear the host view but cannot rewind the v2 clock.
+    let clear =
+        call(json!({"op":"observe","windowKey":"","snapshot":{"app":"none","elements":[]}}));
+    assert!(clear["ok"].is_object());
+    assert_eq!(observe(&frame)["error"], "stale_observation");
+    // Even if AX returns the same document handle and label, a process relaunch
+    // invalidates old publications independently of the window key.
+    let next = packet(11, 3702, "secretlocal");
+    assert_eq!(observe(&next)["ok"]["changed"], true);
+    let mut relaunch = packet(12, 3703, "secretlocal");
+    let pos = relaunch.len() - 20;
+    relaunch[pos] ^= 1;
+    assert_eq!(observe(&relaunch)["ok"]["changed"], true);
+    unsafe { fuyaffi::fuya_agent_destroy(agent) };
+}

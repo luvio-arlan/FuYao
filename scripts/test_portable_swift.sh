@@ -3,7 +3,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="$PWD/Core/target"
-cargo build --locked --offline --manifest-path Core/Cargo.toml -p fuyaffi
+profile="${FUYAO_TEST_PROFILE:-debug}"
+case "$profile" in
+    debug) cargo_profile=dev ;;
+    release) cargo_profile=release ;;
+    *) echo 'FUYAO_TEST_PROFILE must be debug or release' >&2; exit 2 ;;
+esac
+cargo build --locked --offline --manifest-path Core/Cargo.toml -p fuyaffi --profile "$cargo_profile"
 cd apps/macos
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
@@ -18,13 +24,13 @@ let package = Package(name: "Portable", targets: [
 ])
 EOF
 cp -R Sources/CoreFFI "$dir/Sources/"
-cp Sources/FuYaoKit/{CheckedEdits,CompletionGoal,FormPlan,FormTransaction,Language,Skills,Interaction,RustCore,Ledger,LedgerStorage}.swift "$dir/Sources/FuYaoKit/"
-cp Tests/FuYaoKitTests/{CheckedEditsTests,CompletionGoalTests,FormTransactionTests,LedgerTests,FormPlanTests}.swift "$dir/Tests/FuYaoKitTests/"
+cp Sources/FuYaoKit/{Brain,ObservationFrame,SceneSample,CheckedEdits,CompletionGoal,FormPlan,FormTransaction,Language,Skills,Interaction,RustCore,Ledger,LedgerStorage}.swift "$dir/Sources/FuYaoKit/"
+cp Tests/FuYaoKitTests/{SceneSampleTests,CheckedEditsTests,CompletionGoalTests,FormTransactionTests,LedgerTests,FormPlanTests}.swift "$dir/Tests/FuYaoKitTests/"
 # The portable target has no ApplicationServices. Provide only the error
 # case used by CheckedEdits. Never substitute a working AX operation.
 echo 'enum AX { enum Failure: Error { case changed } }' > "$dir/Sources/FuYaoKit/AXFailure.swift"
 export FUYAO_TEST_TRACE="$dir/activity.v2.jsonl"
-swift test --package-path "$dir" -Xlinker "$CARGO_TARGET_DIR/debug/libfuyaffi.a" "$@"
+swift test -c "$profile" --package-path "$dir" -Xlinker "$CARGO_TARGET_DIR/$profile/libfuyaffi.a" "$@"
 if [[ -f "$FUYAO_TEST_TRACE" ]]; then
     python3 -B ../../scripts/score.py --input "$FUYAO_TEST_TRACE" --json > "$dir/replay.json"
     python3 -B - "$dir/replay.json" <<'PYCODE'

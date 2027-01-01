@@ -3,18 +3,14 @@ import ApplicationServices
 
 /// 看屏。一次把整个窗口的控件树读下来，批量取属性，在后台线程跑，界面不卡。
 public enum Scan {
-    /// 字段名与内核 `scene::Raw` 一致。
-    struct Raw: Encodable, Equatable, Sendable {
-        var role = "", label = "", value = "", ident = ""
-        var enabled = true, press = false, edit = false, focused = false, secret = false, shown = true
-        var parent: Int?
-    }
+    typealias Raw = SceneNode
 
     struct Shot: @unchecked Sendable {
         var app = "", window = "", windowKey = ""
         var pid: pid_t = 0
         var windowRef: AXUIElement?
         var identity: WindowIdentity?
+        var sample: SceneSample?
         var stale = false
         var elements: [Raw] = []
         var refs: [AXUIElement] = []
@@ -141,10 +137,15 @@ public enum Scan {
         let root = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(root, 0.5)
         shot.app = NSRunningApplication(processIdentifier: pid)?.localizedName ?? ""
-        guard let window = focusedWindow(root) else { return shot }
+        guard let window = focusedWindow(root) else { LiveScene.invalidate(); return shot }
         shot.pid = pid
         shot.windowRef = window
-        guard let identity = WindowIdentity.read(pid, window) else { return Shot(stale: true, partial: true) }
+        guard let identity = WindowIdentity.read(pid, window), let focus = LiveScene.Focus(root) else {
+            LiveScene.invalidate()
+            return Shot(stale: true, partial: true)
+        }
+        let sample = LiveScene.capture(identity, focus: focus, at: UInt64(begun))
+        shot.sample = sample
         shot.identity = identity
         shot.window = identity.title
         shot.windowKey = identity.localKey
@@ -154,7 +155,7 @@ public enum Scan {
         // beyond the scroll view. Carry its clip through every descendant.
         var queue: [(AXUIElement, Int?, CGRect)] = [(window, nil, bounds)]
         // 弹出的菜单不在窗口里，单独挂着；开着的时候它才是用户眼前的东西。
-        if let menu = openMenu(root) { queue.append((menu, nil, bounds)) }
+        if let menu = openMenu(focus.element) { queue.append((menu, nil, bounds)) }
         var seen = Set(queue.map(\.0))
         seen.insert(root)
         var i = 0
@@ -237,7 +238,9 @@ public enum Scan {
         // the original document. Discard it, including on cancellation.
         guard !Task.isCancelled, !DesktopSession.unavailable,
               let focused = focusedWindow(root), CFEqual(window, focused),
-              WindowIdentity.read(pid, focused) == identity else {
+              WindowIdentity.read(pid, focused) == identity,
+              LiveScene.Focus(root) == focus, LiveScene.current(sample) else {
+            LiveScene.invalidate()
             return Shot(stale: true, partial: true, ms: Ledger.now - begun)
         }
         shot.ms = Ledger.now - begun
@@ -312,9 +315,8 @@ public enum Scan {
         return (v as? [AXUIElement])?.first { !CFEqual($0, app) }
     }
 
-    private static func openMenu(_ app: AXUIElement) -> AXUIElement? {
-        guard let f = child(app, kAXFocusedUIElementAttribute) else { return nil }
-        var e: AXUIElement? = f
+    private static func openMenu(_ focused: AXUIElement?) -> AXUIElement? {
+        var e: AXUIElement? = focused
         for _ in 0..<6 {
             guard let x = e else { return nil }
             if string(x, kAXRoleAttribute) == "AXMenu" { return x }
