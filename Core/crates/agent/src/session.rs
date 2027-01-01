@@ -192,13 +192,32 @@ fn yes() -> bool {
 }
 
 /// Local disclosure identity. Do not put file hashes, window handles or identifiers
-/// in the prompt. A new screen capture always requires a new decision.
+/// in the prompt. The host can disclose the titles without exposing the keys.
 #[derive(Clone, Default, PartialEq, Eq)]
 struct Disclosure {
     kinds: BTreeSet<&'static str>,
     windows: BTreeSet<(String, String, String)>,
+    unbound_reads: u64,
     files: BTreeSet<(String, String)>,
     pictures: u64,
+}
+
+impl Disclosure {
+    fn window_review(&self, requested: &Self) -> Option<&'static str> {
+        if self.unbound_reads != requested.unbound_reads {
+            Some("unbound")
+        } else if !self.kinds.is_empty() && !requested.windows.is_subset(&self.windows) {
+            Some("changed")
+        } else {
+            None
+        }
+    }
+
+    fn covers_text(&self, requested: &Self) -> bool {
+        !self.kinds.is_empty()
+            && requested.kinds.is_subset(&self.kinds)
+            && self.window_review(requested).is_none()
+    }
 }
 
 #[derive(Clone, Default)]
@@ -417,6 +436,10 @@ impl Agent {
 
     fn mark_window(&mut self) {
         self.scope.kinds.insert("screen");
+        // A title alone cannot establish that a later read is of the same document.
+        if self.window_key.trim().is_empty() {
+            self.scope.unbound_reads = self.scope.unbound_reads.saturating_add(1);
+        }
         self.scope.windows.insert((
             self.scene.app().to_owned(),
             self.scene.window().to_owned(),
@@ -429,8 +452,7 @@ impl Agent {
         !p.is_local()
             && (self.scope.files != self.agreed.files
                 || (!self.watches && self.scope.pictures != self.agreed.pictures)
-                // 许可管的是这件事，不是某一扇窗口：做的过程中换了窗口不再问。
-                || (!self.trusted && self.agreed.kinds.is_empty()))
+                || (!self.trusted && !self.agreed.covers_text(&self.scope)))
     }
 
     fn clear(&mut self, keep_scene: bool) {
@@ -692,6 +714,7 @@ impl Agent {
                 json!({
                     "host": p.host(), "model": p.model, "local": p.is_local(),
                     "scope": self.scope.kinds,
+                    "windowReview": self.agreed.window_review(&self.scope),
                     "windows": self.scope.windows.iter().map(|(app, title, _)| {
                         if title.is_empty() { app.clone() } else { format!("{app} · {title}") }
                     }).collect::<BTreeSet<_>>(),

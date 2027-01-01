@@ -289,7 +289,7 @@ fn mail_window(n: usize) -> Value {
 }
 
 #[test]
-fn nothing_can_be_sent_to_the_cloud_without_consent_and_one_yes_covers_the_task() {
+fn a_question_never_authorizes_window_text_or_a_new_recipient() {
     let mut b = Bot::new(Dialect::Chat, "https://api.deepseek.com");
     b.go(json!({"op": "begin", "text": "你好", "fresh": true}));
     assert_eq!(b.raw(json!({"op": "request"}))["error"], "consent_required");
@@ -300,11 +300,12 @@ fn nothing_can_be_sent_to_the_cloud_without_consent_and_one_yes_covers_the_task(
     b.reply(&chat_stream());
     b.go(json!({"op": "observe", "snapshot": mail_window(3)}));
     b.go(json!({"op": "results", "items": [{"id": "tu_1", "text": "好了"}], "progressed": true, "screen": true}));
-    assert_eq!(
-        b.go(json!({"op": "disclose"}))["needed"],
-        false,
-        "许可管这件事，做的过程中看到新窗口不再问"
-    );
+    let scope = b.go(json!({"op": "disclose"}));
+    assert_eq!(scope["needed"], true, "原来只许可了问题");
+    assert_eq!(scope["windows"], json!(["邮件 · 收件箱"]));
+    assert_eq!(scope["windowReview"], "unbound");
+    assert_eq!(b.raw(json!({"op":"request"}))["error"], "consent_required");
+    b.go(json!({"op":"consent","granted":true}));
     b.body();
     b.go(json!({"op": "configure", "profile": profile(Dialect::Chat, "https://api.moonshot.cn/v1"), "trusted": false}));
     assert_eq!(
@@ -312,6 +313,63 @@ fn nothing_can_be_sent_to_the_cloud_without_consent_and_one_yes_covers_the_task(
         true,
         "换了接收方，要重新问"
     );
+}
+
+#[test]
+fn once_covers_a_live_window_but_not_an_identically_named_replacement() {
+    for dialect in [Dialect::Chat, Dialect::Messages, Dialect::Responses] {
+        let mut b = Bot::new(dialect, "https://model.invalid/v1");
+        b.go(json!({"op":"observe","snapshot":mail_window(1),"windowKey":"first"}));
+        b.go(json!({"op":"begin","text":"看看","fresh":true,"screen":true}));
+        b.go(json!({"op":"consent","granted":true}));
+        for (key, count) in [("first", 3), ("second", 4), ("second", 5), ("first", 6)] {
+            b.go(json!({"op":"observe","snapshot":mail_window(count),"windowKey":key}));
+            b.go(json!({"op":"begin","text":"继续","screen":true}));
+            let d = b.go(json!({"op":"disclose"}));
+            assert_eq!(d["needed"], count == 4);
+            assert_eq!(d["windows"], json!(["邮件 · 收件箱"]));
+            assert_eq!(
+                d["windowReview"].as_str(),
+                (count == 4).then_some("changed")
+            );
+            if count == 4 {
+                assert_eq!(b.raw(json!({"op":"request"}))["error"], "consent_required");
+                b.go(json!({"op":"consent","granted":true}));
+            }
+            let request = b.go(json!({"op":"request"}));
+            assert_eq!(request["authorization"], "session");
+            b.go(json!({"op":"abort"}));
+        }
+    }
+}
+
+#[test]
+fn window_text_without_a_live_identity_needs_renewal_on_each_observation() {
+    let mut b = Bot::new(Dialect::Chat, "https://model.invalid/v1");
+    for count in [1, 2] {
+        b.go(json!({"op":"observe","snapshot":mail_window(count)}));
+        b.go(json!({"op":"begin","text":"继续","screen":true}));
+        assert_eq!(b.go(json!({"op":"disclose"}))["windowReview"], "unbound");
+        assert_eq!(b.raw(json!({"op":"request"}))["error"], "consent_required");
+        b.go(json!({"op":"consent","granted":true}));
+        b.body();
+        b.go(json!({"op":"abort"}));
+    }
+}
+
+#[test]
+fn explicit_standing_text_permission_covers_changed_windows_but_not_images() {
+    let p = profile(Dialect::Chat, "https://model.invalid/v1");
+    let mut b = Bot::new(p.dialect, &p.base_url);
+    b.go(json!({"op":"configure","profile":p,"trusted":true}));
+    for key in ["first", "second"] {
+        b.go(json!({"op":"observe","snapshot":mail_window(1),"windowKey":key}));
+        b.go(json!({"op":"begin","text":"继续","screen":true}));
+        assert_eq!(b.go(json!({"op":"request"}))["authorization"], "standing");
+        b.go(json!({"op":"abort"}));
+    }
+    b.go(json!({"op":"begin","text":"继续","screen":true,"images":["AA"]}));
+    assert_eq!(b.raw(json!({"op":"request"}))["error"], "consent_required");
 }
 
 #[test]
@@ -979,6 +1037,8 @@ fn permission_tracks_file_contents_and_captures() {
     assert_eq!(b.go(json!({"op":"disclose"}))["needed"], false);
     b.go(json!({"op":"observe","snapshot":mail_window(2),"windowKey":"w2"}));
     b.go(json!({"op":"find","query":"正文"}));
+    assert_eq!(b.raw(json!({"op":"request"}))["error"], "consent_required");
+    b.go(json!({"op":"consent","granted":true}));
     assert_eq!(b.go(json!({"op":"disclose"}))["needed"], false);
     for digest in ["2", "3"] {
         b.go(json!({"op":"begin","text":"继续","files":[{"name":"a.txt","lines":4,"digest":digest}]}));

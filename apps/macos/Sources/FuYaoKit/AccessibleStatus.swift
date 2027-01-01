@@ -17,10 +17,10 @@ extension TaskEngine {
             return AccessibleStatus(text: String(brief.prefix(180)), turn: turn, prompt: prompt)
         }
         if let c = confirmation {
-            return status(L("请确认。\(c.title)", "Confirmation needed. \(c.title)"), prompt: c.core.actionId)
+            return status(L("请确认。\(c.title)", "Confirmation needed. \(c.title)"), prompt: c.id.uuidString)
         }
         if let c = consent {
-            return status(L("请检查即将发给 \(c.host) 的内容。", "Review what will be shared with \(c.host)."), prompt: c.host)
+            return status(L("请检查即将发给 \(c.host) 的内容。", "Review what will be shared with \(c.host)."), prompt: c.id.uuidString)
         }
         if let q = question {
             if q.localCheck {

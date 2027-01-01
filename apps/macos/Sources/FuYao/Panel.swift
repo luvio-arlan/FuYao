@@ -491,9 +491,22 @@ struct ConsentView: View {
             Wrap(spacing: 6) {
                 chip("text.bubble", consent.notes ? L("你说的话和自定义指令", "Your words and instructions") : L("你说的话", "Your words"))
                 if consent.history { chip("clock", L("之前的对话", "Earlier messages")) }
-                if consent.screen { chip("macwindow", L("窗口文字", "Window text") + (consent.windows.isEmpty ? "" : " · " + consent.windows.joined(separator: " / "))) }
+                if consent.screen { chip("macwindow", L("窗口文字", "Window text")) }
                 if consent.image { chip("photo", L("窗口截图", "Window capture")) }
                 ForEach(consent.files, id: \.self) { file in chip("doc.text", file) }
+            }
+            if consent.screen {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let review = consent.windowReview {
+                        Text(review == .changed
+                             ? L("窗口或文档已变，请重新确认。", "The window or document changed. Please review it again.")
+                             : L("无法核对窗口身份，请检查本次来源。", "Window identity unavailable. Check the source before sharing."))
+                            .font(.fyLabel.weight(.medium))
+                    }
+                    ForEach(consent.windows, id: \.self) { title in
+                        Text(verbatim: title).font(.fyNote).foregroundStyle(Ink.quiet).textSelection(.enabled)
+                    }
+                }.fixedSize(horizontal: false, vertical: true)
             }
             if consent.image, let bytes = consent.preview, let image = NSImage(data: bytes) {
                 Button { withAnimation(.unfurl) { enlarge.toggle() } } label: {

@@ -41,7 +41,7 @@ final class CenterStage {
         // 先把要看的都读一遍，再动手，免得自己的动作又触发自己。
         withObservationTracking {
             _ = (Prefs.shared.center, engine.hearing, engine.micActive, engine.transcript, engine.turn, engine.answer, engine.busy)
-            _ = (engine.question?.id, engine.confirmation == nil, engine.consent == nil, engine.interaction)
+            _ = (engine.question?.id, engine.confirmation?.id, engine.consent?.id, engine.interaction)
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
         }

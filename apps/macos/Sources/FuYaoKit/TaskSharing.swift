@@ -9,6 +9,8 @@ extension TaskEngine {
         public let windows: [String], files: [String]
         public let masked: [String]
         public let canAskWithoutContext: Bool
+        public enum WindowReview: String, Sendable { case changed, unbound }
+        public internal(set) var windowReview: WindowReview? = nil
         /// 前几句说过的话和做过的事。
         public internal(set) var history = false
         public internal(set) var preview: Data? = nil
@@ -32,7 +34,9 @@ extension TaskEngine {
                 let labels = ["手机号":"phone number", "邮箱":"email", "身份证号":"ID", "银行卡号":"card", "密钥":"key"]
                 return L("\(n) 个\(k)", "\(n) × \(labels[k] ?? "sensitive value")")
             },
-            canAskWithoutContext: canAskWithoutContext && !scope.isDisjoint(with: ["screen", "files", "notes", "history"]), history: scope.contains("history"), preview: nextImage
+            canAskWithoutContext: canAskWithoutContext && !scope.isDisjoint(with: ["screen", "files", "notes", "history"]),
+            windowReview: (d["windowReview"] as? String).flatMap { Consent.WindowReview(rawValue: $0) },
+            history: scope.contains("history"), preview: nextImage
         )
         let a = try await requestConsent(card)
         switch a {
