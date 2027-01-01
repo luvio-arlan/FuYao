@@ -417,4 +417,15 @@ python3 -B scripts/score.py --input "$out/replay.jsonl" --json > "$out/score.jso
 
 ## 分发前核对
 
+0.7.0（构建 6）首包只面向 Apple 芯片，最低 macOS 26。先在干净的 Mac 检出目录做以下验证。镜像脚本禁用开发脚本入口和可选本机推理组件，不打包用户资料、模型或凭据。保留云端模型与本机兼容端点配置。默认构建目录已存在时先另存，不覆盖旧镜像。
+
+```sh
+(cd Core && cargo fetch --locked)
+FUYAO_HEADLESS=1 ./scripts/verify.sh
+./scripts/build_distribution.sh
+python3 -B scripts/inspect_distribution.py build/distribution
+```
+
+脚本核对正式包标识、版本、arm64 架构、签名、许可和图标。制作 DMG 后只读挂载并再次验证，核对主程序和“应用程序”快捷方式，生成 SHA-256 清单。下载端脚本只能检查文件名、镜像尾标与清单，不能证明发布者身份。临时签名不等于 Developer ID 或 Apple 公证。没有受信身份时需明确标注预览版和系统可能阻止打开的限制，不能关闭用户的系统安全设置。无头门禁不代表图形权限、首次联网、模型调用、接管或升级通过。
+
 保留 [LICENSE](../LICENSE)、[NOTICE](../NOTICE)、厂商图标声明和打包生成的 `Rust-LICENSES.txt`。带本机推理组件的包另附 `LocalRunner-LICENSES.txt`。项目代码采用 Apache-2.0，品牌名称、五瓣标志、第三方商标、权重及服务接入各有独立边界。再分发前逐项核对。打包脚本只做本机构建与签名，未执行公证。另需评估 [Keys.swift](../apps/macos/Sources/FuYaoKit/Keys.swift) 对非公开符号 `CGEventSetWindowLocation` 的依赖及失效时的滚轮行为。
