@@ -34,7 +34,8 @@ public final class TaskEngine {
         var began = Ledger.now
     }
 
-    public struct Confirmation: Equatable, Sendable {
+    public struct Confirmation: Identifiable, Equatable, Sendable {
+        public let id = UUID()
         public let title: String
         public let detail: String
         public internal(set) var items: [String]
@@ -43,8 +44,7 @@ public final class TaskEngine {
         /// 会删东西，不只是发东西。
         public var destructive = false
         let core: CoreCommand.Confirm
-        let asked = Ledger.now
-        public static func == (a: Self, b: Self) -> Bool { a.core.actionId == b.core.actionId && a.items == b.items && a.sheet == b.sheet }
+        public static func == (a: Self, b: Self) -> Bool { a.id == b.id && a.items == b.items && a.sheet == b.sheet }
     }
 
     public struct Notice: Equatable, Sendable {
@@ -283,7 +283,7 @@ public final class TaskEngine {
     /// 这次运行里已经问过能不能看窗口画面。
     @ObservationIgnored var askedToWatch = false
     var talking = false
-    var consentReply: CheckedContinuation<ConsentAnswer, Never>?
+    @ObservationIgnored var consentReply: CheckedContinuation<ConsentAnswer, Never>?
     var confirmItems: [String: [String]] = [:]
     var seenShot: Scan.Shot? {
         didSet {
@@ -573,12 +573,6 @@ public final class TaskEngine {
         return ["网上", "上网", "网页", "浏览器", "必应", "谷歌", "百度", "bing", "google", "web", "safari", "chrome", "online"].contains { t.contains($0) }
     }
 
-    /// 「以后都允许」说的是往后，不只这一次。
-    static func standing(_ text: String) -> Bool {
-        let t = text.lowercased()
-        return ["以后", "一直", "始终", "总是", "always"].contains { t.contains($0) }
-    }
-
     /// 等用户拿主意的时候，「可以」「不要」就是在回答。别的话照常当成改主意。
     private func settleAsk(_ text: String, spoken: Bool) -> Bool {
         if consent?.search != nil && ["仅搜索", "只搜索", "search only", "sources only"].contains(text.lowercased().trimmingCharacters(in: .punctuationCharacters)) {
@@ -591,7 +585,8 @@ public final class TaskEngine {
         }
         guard confirmation != nil || consent != nil, let yes = Self.verdict(text, spoken: spoken) else { return false }
         ledger.log("asked_answered", ["yes": yes, "spoken": spoken])
-        if confirmation != nil { answer(yes) } else if yes { reply(Self.standing(text) ? .always : .once) } else { stop() }
+        // Standing grants require the dedicated button on this specific prompt.
+        if confirmation != nil { answer(yes) } else if yes { reply(.once) } else { stop() }
         return true
     }
 
@@ -939,7 +934,12 @@ public final class TaskEngine {
         ledger.log("user_takeover")
     }
 
-    public func answer(_ approve: Bool) {
+    public func answer(_ approve: Bool, to prompt: Confirmation) {
+        guard prompt == confirmation else { return }
+        answer(approve)
+    }
+
+    func answer(_ approve: Bool) {
         guard let c = confirmation, let taskId else { return }
         confirmation = nil
         ledger.trace("wait_end", ["action_id": c.core.actionId])

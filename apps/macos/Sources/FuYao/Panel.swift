@@ -274,10 +274,10 @@ struct PanelView: View {
 
     @ViewBuilder private var surface: some View {
         if let k = engine.confirmation {
-            ConfirmView(engine: engine, confirm: k, expanded: $ui.showResult, position: $ui.sheetPosition).padding(18)
+            ConfirmView(engine: engine, confirm: k, expanded: $ui.showResult, position: $ui.sheetPosition).id(k.id).padding(18)
         } else if let c = engine.consent {
-            if let search = c.search { ConfirmSearch(engine: engine, search: search).padding(18) }
-            else { ConsentView(engine: engine, consent: c).padding(18) }
+            if let search = c.search { ConfirmSearch(engine: engine, search: search, id: c.id).id(c.id).padding(18) }
+            else { ConsentView(engine: engine, consent: c).id(c.id).padding(18) }
         } else if ui.showLedger || wantsResult {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -465,6 +465,16 @@ struct ConsentView: View {
     /// 附件每次都单独问，不给长期许可。
     private var standing: Bool { consent.files.isEmpty }
 
+    @ViewBuilder private var actions: some View {
+        Button(L("仅这次", "Just once")) { engine.reply(.once, to: consent.id) }
+            .buttonStyle(PillButton(kind: .primary)).keyboardShortcut(.return, modifiers: .command)
+        if consent.canAskWithoutContext {
+            Button(L("只发问题", "Question only")) { engine.reply(.wordsOnly, to: consent.id) }
+                .buttonStyle(PillButton(kind: .soft))
+        }
+        Button(L("不发送", "Don’t send")) { engine.reply(.no, to: consent.id) }.buttonStyle(PillButton(kind: .quiet))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack(spacing: 12) {
@@ -497,27 +507,21 @@ struct ConsentView: View {
                     : L("已遮住：", "Hidden: ") + consent.masked.joined(separator: L("、", ", ")))
                     .font(.fyNote).foregroundStyle(Ink.quiet).fixedSize(horizontal: false, vertical: true)
             }
-            // 问一次就够：主按钮就是「以后不再问」，只想放行这一回的选旁边那个。
-            HStack(spacing: 6) {
-                if standing {
-                    Button(consent.image ? L("允许看窗口", "Allow viewing") : L("允许", "Allow")) { engine.reply(.always) }
-                        .buttonStyle(PillButton(kind: .primary)).keyboardShortcut(.return, modifiers: .command)
-                    Button(L("仅这次", "Just once")) { engine.reply(.once) }.buttonStyle(PillButton(kind: .soft))
-                } else {
-                    Button(L("发送", "Send")) { engine.reply(.once) }
-                        .buttonStyle(PillButton(kind: .primary)).keyboardShortcut(.return, modifiers: .command)
-                }
-                if consent.canAskWithoutContext {
-                    Button(L("只发问题", "Question only")) { engine.reply(.wordsOnly) }.buttonStyle(PillButton(kind: .quiet))
-                }
-                Spacer(minLength: 0)
-                Button(L("不发送", "Don’t send")) { engine.stop() }.buttonStyle(PillButton(kind: .quiet))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { actions }.fixedSize()
+                VStack(alignment: .leading, spacing: 6) { actions }
             }
             if standing {
-                Text(consent.image
-                    ? L("允许后，需要时会把正在操作的窗口画面发给它，不再逐张问。设置里随时能收回。", "It can then view the window you’re working in without asking each time. Revoke it any time in Settings.")
-                    : L("允许后就不再问了，附件除外。设置里随时能收回。", "It won’t ask again, except for attachments. Revoke it any time in Settings."))
-                    .font(.fyNote).foregroundStyle(Ink.quiet).fixedSize(horizontal: false, vertical: true)
+                Divider()
+                VStack(alignment: .leading, spacing: 5) {
+                    Button(consent.image ? L("始终允许发送文字和窗口画面", "Always allow text and window captures")
+                                         : L("始终允许发送文字", "Always allow text")) {
+                        engine.reply(.always, to: consent.id)
+                    }.buttonStyle(.link).font(.fyLabel)
+                    Text(L("这个模型以后可直接接收对话和窗口文字。附件仍会单独询问。可在设置中收回。",
+                           "This model can receive conversations and window text without asking. Attachments still need approval. Revoke in Settings."))
+                        .font(.fyNote).foregroundStyle(Ink.quiet).fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .accessibilityElement(children: .contain)
@@ -665,8 +669,8 @@ struct ConfirmView: View {
                 Text(confirm.detail).font(.fyLabel).foregroundStyle(Ink.quiet).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
-                Button(confirm.action) { engine.answer(true) }.buttonStyle(PillButton(kind: confirm.destructive ? .danger : .primary)).keyboardShortcut(.return, modifiers: .command)
-                Button(L("取消", "Cancel")) { engine.answer(false) }.buttonStyle(PillButton(kind: .quiet))
+                Button(confirm.action) { engine.answer(true, to: confirm) }.buttonStyle(PillButton(kind: confirm.destructive ? .danger : .primary)).keyboardShortcut(.return, modifiers: .command)
+                Button(L("取消", "Cancel")) { engine.answer(false, to: confirm) }.buttonStyle(PillButton(kind: .quiet))
             }.padding(.top, 2)
         }
         .accessibilityElement(children: .contain)

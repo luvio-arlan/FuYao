@@ -34,21 +34,6 @@ extension TaskEngine {
         var requiresReadback = false
     }
 
-    /// 要发给谁、发什么。用户点头之前，一个字节都不会出去。
-    public struct Consent: Equatable, Sendable {
-        public let model: String, name: String, host: String
-        public let screen: Bool, image: Bool, notes: Bool
-        public let windows: [String], files: [String]
-        public let masked: [String]
-        public let canAskWithoutContext: Bool
-        /// 前几句说过的话和做过的事。
-        public internal(set) var history = false
-        public internal(set) var preview: Data? = nil
-        public internal(set) var search: SearchDisclosure? = nil
-    }
-
-    public enum ConsentAnswer: Sendable { case once, always, wordsOnly, no }
-
     /// Each conversation owns its form limit. An asynchronous check cannot
     /// inherit a later conversation’s broader mode.
     @MainActor
@@ -655,59 +640,6 @@ extension TaskEngine {
         _ = try? brain.call("clear")
         talking = false
         seenShot = nil
-    }
-
-    private func permit(_ p: ModelProfile, files: AttachmentScope, canAskWithoutContext: Bool) async throws -> ConsentAnswer {
-        try Task.checkCancellation()
-        let d = try brain.call("disclose")
-        guard d["needed"] as? Bool == true else { return .once }
-        let scope = Set(d["scope"] as? [String] ?? [])
-        let session = models.session
-        let image = d["newImage"] as? Bool == true
-        phase = .asking
-        consent = Consent(
-            model: p.short, name: p.displayName, host: p.host, screen: scope.contains("screen"), image: image, notes: scope.contains("notes"),
-            windows: d["windows"] as? [String] ?? [], files: d["files"] as? [String] ?? [],
-            masked: (d["masked"] as? [[String: Any]] ?? []).compactMap { m in
-                guard let k = m["kind"] as? String, let n = m["count"] as? Int else { return nil }
-                let labels = ["手机号":"phone number", "邮箱":"email", "身份证号":"ID", "银行卡号":"card", "密钥":"key"]
-                return L("\(n) 个\(k)", "\(n) × \(labels[k] ?? "sensitive value")")
-            },
-            canAskWithoutContext: canAskWithoutContext && !scope.isDisjoint(with: ["screen", "files", "notes", "history"]), history: scope.contains("history"), preview: nextImage
-        )
-        ledger.trace("wait_begin")
-        let a = await withCheckedContinuation { consentReply = $0 }
-        consent = nil
-        nextImage = nil
-        try Task.checkCancellation()
-        switch a {
-        case .always, .once:
-            // A file can change while the user reads the disclosure.
-            try await files.verify()
-            try Task.checkCancellation()
-            guard models.session == session, models.active?.id == p.id else { throw CancellationError() }
-            try brain.call("consent", ["granted": true])
-            if a == .always { models.rememberConsent(p.id, image: image, session: session) }
-            ledger.log("egress_allowed", ["always": a == .always])
-        case .wordsOnly, .no: break
-        }
-        return a
-    }
-
-    /// 用户对外发许可的回答。
-    public func reply(_ a: ConsentAnswer) {
-        guard let c = consentReply else { return }
-        ledger.trace("wait_end")
-        consentReply = nil
-        // 附件和搜索每次另说。窗口画面可以一并许可，但要用户在那张卡上亲手选。
-        let onceOnly = consent?.search != nil || consent?.files.isEmpty == false
-        consent = nil
-        c.resume(returning: onceOnly && a == .always ? .once : a)
-        if a == .no {
-            talking = false
-            _ = try? brain.call("consent", ["granted": false])
-            _ = try? brain.call("clear")
-        }
     }
 
     private struct Reply {
@@ -1628,17 +1560,13 @@ extension TaskEngine {
             let model = settings.summarize ? models.active : nil
             let proposal = SearchDisclosure(query: query, host: host, provider: settings.provider,
                 summarizer: model.map { $0.onDevice ? $0.short : $0.short + " · " + $0.host }, onDevice: model?.onDevice == true)
-            phase = .asking
-            consent = Consent(model: "", name: settings.provider.title, host: host, screen: false, image: false,
+            let card = Consent(model: "", name: settings.provider.title, host: host, screen: false, image: false,
                 notes: false, windows: [], files: [], masked: [], canAskWithoutContext: false, search: proposal)
             if spoken, micLive {
                 voice.say(L("将用\(settings.provider.title)搜索。请说确认、仅搜索或取消。",
                             "Search with \(settings.provider.title)? Say confirm, search only, or cancel."))
             }
-            ledger.trace("wait_begin")
-            let choice = await withCheckedContinuation { consentReply = $0 }
-            consent = nil
-            try Task.checkCancellation()
+            let choice = try await requestConsent(card)
             guard choice != .no else { return }
             phase = .looking
             if !ModelProfile.isLocal(host) {

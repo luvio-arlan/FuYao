@@ -5,6 +5,7 @@ import SwiftUI
 struct ConfirmSearch: View {
     let engine: TaskEngine
     let search: SearchDisclosure
+    let id: TaskEngine.Consent.ID
 
     private var disclosure: String {
         guard let model = search.summarizer else {
@@ -20,12 +21,12 @@ struct ConfirmSearch: View {
 
     @ViewBuilder private var actions: some View {
         Button(search.summarizer == nil ? L("搜索", "Search") : L("搜索并总结", "Search & summarize")) {
-            engine.reply(.once)
+            engine.reply(.once, to: id)
         }.buttonStyle(PillButton(kind: .primary)).keyboardShortcut(.return, modifiers: .command)
         if search.summarizer != nil {
-            Button(L("仅搜索", "Search only")) { engine.reply(.wordsOnly) }.buttonStyle(PillButton(kind: .soft))
+            Button(L("仅搜索", "Search only")) { engine.reply(.wordsOnly, to: id) }.buttonStyle(PillButton(kind: .soft))
         }
-        Button(L("取消", "Cancel")) { engine.stop() }.buttonStyle(PillButton())
+        Button(L("取消", "Cancel")) { engine.reply(.no, to: id) }.buttonStyle(PillButton())
     }
 
     var body: some View {

@@ -125,11 +125,6 @@ extension TaskEngine {
         return Notice(text: L("\(title)已完成 \(done) 步。", "\(title) \(text)"))
     }
 
-    /// Approval is a deliberate action. An empty Return in the composer never approves.
-    public func approve() {
-        guard let c = confirmation, Ledger.now - c.asked > 500 else { return }
-        answer(true)
-    }
 }
 
 #if DEBUG || FUYAO_DEV

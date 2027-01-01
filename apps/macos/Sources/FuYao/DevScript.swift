@@ -82,9 +82,10 @@ enum DevScript {
                 case "attach": d.engine.attach(arg.split(separator: "|").map { URL(filePath: String($0)) })
                 case "drop": d.engine.add(arg.split(separator: "|").map { URL(filePath: String($0)) })
                 case "stop": d.engine.stop()
-                case "approve": d.engine.answer(true)
-                case "approveIfReady": if d.engine.confirmation?.sheet != nil { d.engine.answer(true) }
-                case "decline": d.engine.answer(false)
+                case "approve", "approveIfReady", "decline":
+                    if let prompt = d.engine.confirmation, op != "approveIfReady" || prompt.sheet != nil {
+                        d.engine.answer(op != "decline", to: prompt)
+                    }
                 case "undo": d.engine.undo()
                 case "sample": if let sample = TaskEngine.Sample(rawValue: arg) { d.engine.startSample(sample) }
                 case "tryquotes":
@@ -142,7 +143,10 @@ enum DevScript {
                     let p = arg.split(separator: "|").map(String.init)
                     d.engine.models.put(.init(id: p[0].lowercased(), name: p[0], dialect: .init(rawValue: p[1])!, baseUrl: p[2], model: p[3], vision: false, added: true))
                     d.engine.models.use(p[0].lowercased())
-                case "allow": d.engine.reply(arg == "always" ? .always : arg == "words" ? .wordsOnly : .once)
+                case "allow":
+                    if let card = d.engine.consent {
+                        d.engine.reply(arg == "always" ? .always : arg == "words" ? .wordsOnly : .once, to: card.id)
+                    }
                 case "rehearse":
                     let r = Rehearsal()
                     if arg == "steady" { r.freezeClock() }

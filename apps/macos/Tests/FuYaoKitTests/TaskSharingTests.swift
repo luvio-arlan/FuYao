@@ -7,6 +7,86 @@ final class TaskSharingTests: XCTestCase {
         e.begin("test", source: "keyboard")
     }
 
+    private func card(files: [String] = []) -> TaskEngine.Consent {
+        .init(model: "demo", name: "Demo", host: "model.invalid", screen: true, image: false,
+              notes: false, windows: [], files: files, masked: [], canAskWithoutContext: false)
+    }
+
+    private func waitForCard(_ engine: TaskEngine) async throws -> TaskEngine.Consent {
+        for _ in 0..<200 where engine.consent == nil { try await Task.sleep(for: .milliseconds(5)) }
+        return try XCTUnwrap(engine.consent)
+    }
+
+    func testIdenticalPromptsNeverShareOneClickOrOneCancellation() async throws {
+        let e = TaskEngine(support: nil)
+        run(e)
+        defer { e.stop() }
+        let first = Task { try await e.requestConsent(card()) }
+        let old = try await waitForCard(e)
+        e.reply(.once, to: old.id)
+        let answer = try await first.value
+        XCTAssertEqual(answer, .once)
+        let next = Task { try await e.requestConsent(card()) }
+        let current = try await waitForCard(e)
+        XCTAssertNotEqual(old.id, current.id)
+        for value in [TaskEngine.ConsentAnswer.always, .no, .once, .wordsOnly] {
+            e.reply(value, to: old.id)
+            XCTAssertEqual(e.consent, current)
+        }
+        e.reply(.wordsOnly, to: current.id)
+        XCTAssertEqual(e.consent, current, "No such choice was displayed")
+        e.reply(.once, to: current.id)
+        let second = try await next.value
+        XCTAssertEqual(second, .once)
+        XCTAssertEqual(e.egressBytes, 0)
+    }
+
+    func testCancellingAWaitReleasesTheCardAndFilesCannotGetStandingConsent() async throws {
+        let e = TaskEngine(support: nil)
+        run(e)
+        defer { e.stop() }
+        let first = Task { try await e.requestConsent(card()) }
+        let old = try await waitForCard(e)
+        do {
+            _ = try await e.requestConsent(card())
+            XCTFail("A second waiter replaced the first")
+        } catch is CancellationError {}
+        XCTAssertEqual(e.consent, old)
+        first.cancel()
+        for _ in 0..<200 where e.consent != nil { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertNil(e.consent)
+        e.reply(.no, to: old.id)
+        do {
+            _ = try await first.value
+            XCTFail("A cancelled waiter received a decision")
+        } catch is CancellationError {}
+        let next = Task { try await e.requestConsent(card(files: ["quote.txt"])) }
+        let current = try await waitForCard(e)
+        e.reply(.always, to: current.id)
+        let answer = try await next.value
+        XCTAssertEqual(answer, .once)
+        XCTAssertNil(e.consent)
+        XCTAssertNil(e.consentReply)
+        XCTAssertEqual(e.egressBytes, 0)
+    }
+
+    func testConfirmationsAreBoundToEachPresentationAndItsVisibleItems() {
+        let e = TaskEngine(support: nil)
+        run(e)
+        defer { e.stop() }
+        func prompt() -> TaskEngine.Confirmation {
+            .init(title: "Send?", detail: "Review", items: ["A"], action: "Send",
+                  core: .init(actionId: "same", hash: "same", reason: "confirm"))
+        }
+        let old = prompt(), current = prompt()
+        e.confirmation = current
+        e.answer(true, to: old)
+        XCTAssertEqual(e.confirmation, current)
+        e.show(["B"], for: "same")
+        e.answer(false, to: current)
+        XCTAssertEqual(e.confirmation?.items, ["B"])
+    }
+
     func testReceiptIsSingleUseAndExpiresOnStopResetAndNewRequest() throws {
         for i in 0...5 {
             let e = TaskEngine(support: nil)

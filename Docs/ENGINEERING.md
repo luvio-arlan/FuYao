@@ -249,6 +249,8 @@ python3 -B scripts/compare_plans.py "$out" --repeat 20
 
 ### 模型授权与撤回
 
+[授权卡](../apps/macos/Sources/FuYaoKit/TaskSharing.swift)每次展示都生成独立标识。主按钮与 ⌘↩ 只放行本次，长期授权须另点明确标注的按钮。附件与搜索没有此入口。关闭、搜索、发送、保存副本及取消都要命中原卡，确认操作还要核对显示条目。旧视图、迟到的取消和重复点击不能回答新问题。用 `swift test --filter 'TaskSharingTests|testAnOldViewCannotTrustOrCancelARepeatedQuestion'` 复核。
+
 [ModelStore](../apps/macos/Sources/FuYaoKit/Models.swift) 管理长期授权。设置页只编辑服务配置，保存旧窗口不会恢复权限。长期许可只对当前服务地址、模型、协议和凭据生效。文字与窗口图分别授权，关闭视觉后重开须重新确认画面。附件和搜索每次单独确认。
 
 切换模型、改遮罩、撤回当前授权或更换凭据会更新本次会话标识，停止在途任务并丢弃提前生成的答复。附件复核和取凭据之后再查会话。旧答复、旧授权卡和之前的视力表结果不能作用于新会话。已经发送的请求无法追回。更换密钥或开始登录前先写盘撤回相应授权，写盘失败则不改凭据，取消登录也不复用旧许可。Mac 复核用 `(cd apps/macos && swift test --filter 'ModelSelectionTests|testApprovalCannotTransferAfterSwitchOrStop')`。

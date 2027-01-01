@@ -189,6 +189,28 @@ final class AutopilotTests: XCTestCase {
         }
     }
 
+    func testAnOldViewCannotTrustOrCancelARepeatedQuestion() async throws {
+        let e = engine(base: "https://model.invalid/v1")
+        defer { e.stop() }
+        func ask() async throws -> TaskEngine.Consent {
+            e.submit("替我写一首关于海的诗")
+            for _ in 0..<200 where e.consent == nil { try await Task.sleep(for: .milliseconds(5)) }
+            return try XCTUnwrap(e.consent)
+        }
+        let first = try await ask()
+        e.stop()
+        let next = try await ask()
+        XCTAssertNotEqual(next.id, first.id)
+        e.reply(.always, to: first.id)
+        e.reply(.no, to: first.id)
+        XCTAssertEqual(e.consent, next)
+        e.reply(.no, to: next.id)
+        await settle(e)
+        XCTAssertNil(e.consent)
+        XCTAssertFalse(e.models.list.contains { $0.trusted || $0.watches == true })
+        XCTAssertEqual(e.egressBytes, 0)
+    }
+
     func testApprovalCannotTransferAfterSwitchOrStop() async throws {
         for stop in [false, true] {
             let e = engine(base: "https://model.invalid/v1")
