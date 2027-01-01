@@ -18,14 +18,17 @@ cat > "$dir/Package.swift" <<'EOF'
 // swift-tools-version: 6.2
 import PackageDescription
 let package = Package(name: "Portable", targets: [
+    .target(name: "EditCore"),
+    .testTarget(name: "EditCoreTests", dependencies: ["EditCore"]),
     .target(name: "CoreFFI", publicHeadersPath: "include"),
     .target(name: "FuYaoKit", dependencies: ["CoreFFI"], swiftSettings: [.define("FUYAO_PORTABLE")]),
     .testTarget(name: "FuYaoKitTests", dependencies: ["FuYaoKit"], swiftSettings: [.define("FUYAO_PORTABLE")])
 ])
 EOF
-cp -R Sources/CoreFFI "$dir/Sources/"
-cp Sources/FuYaoKit/{Brain,ShotAllocator,FrameOptics,ShotReaders,EditBoard,EditSession,MotionWindow,VisualEvidence,VisualWord,VisualTiles,ScreenGeometry,GuideLocation,GuidePlacement,GuidedSteps,ShortPlan,ClickEffect,Motion,TargetWait,UserTakeover,PlatformDelivery,ObservationFrame,SceneSample,CheckedEdits,CompletionGoal,FormPlan,FormTransaction,Language,Skills,Interaction,RustCore,Ledger,LedgerStorage}.swift "$dir/Sources/FuYaoKit/"
-cp Tests/FuYaoKitTests/{ShotAllocatorTests,FrameOpticsTests,ShotReadersTests,EditBoardTests,EditSessionTests,MotionWindowTests,VisualEvidenceTests,VisualWordTests,VisualTilesTests,VisualRegionTests,GuideGeometryTests,GuidedStepsTests,ShortPlanTests,ClickEffectTests,PointerMotionTests,TargetWaitTests,TakeoverTests,DeliveryTests,ControlBridgeTests,SceneSampleTests,CheckedEditsTests,CompletionGoalTests,FormTransactionTests,LedgerTests,FormPlanTests}.swift "$dir/Tests/FuYaoKitTests/"
+cp -R Sources/CoreFFI Sources/EditCore "$dir/Sources/"
+cp -R Tests/EditCoreTests "$dir/Tests/"
+cp Sources/FuYaoKit/{Brain,MotionWindow,VisualEvidence,VisualWord,VisualTiles,ScreenGeometry,GuideLocation,GuidePlacement,GuidedSteps,ShortPlan,ClickEffect,Motion,TargetWait,UserTakeover,PlatformDelivery,ObservationFrame,SceneSample,CheckedEdits,CompletionGoal,FormPlan,FormTransaction,Language,Skills,Interaction,RustCore,Ledger,LedgerStorage}.swift "$dir/Sources/FuYaoKit/"
+cp Tests/FuYaoKitTests/{MotionWindowTests,VisualEvidenceTests,VisualWordTests,VisualTilesTests,VisualRegionTests,GuideGeometryTests,GuidedStepsTests,ShortPlanTests,ClickEffectTests,PointerMotionTests,TargetWaitTests,TakeoverTests,DeliveryTests,ControlBridgeTests,SceneSampleTests,CheckedEditsTests,CompletionGoalTests,FormTransactionTests,LedgerTests,FormPlanTests}.swift "$dir/Tests/FuYaoKitTests/"
 # The portable target has no ApplicationServices. Provide only the error
 # case used by CheckedEdits. Never substitute a working AX operation.
 echo 'enum AX { enum Failure: Error { case changed } }' > "$dir/Sources/FuYaoKit/AXFailure.swift"

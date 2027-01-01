@@ -56,8 +56,11 @@ if [[ -f "$LOG/rust" ]]; then
   LC_ALL=C awk '/^Ran [0-9]+ tests? in / { print "Python: " $0 }' "$LOG/rust"
 fi
 if [[ -f "$LOG/mac" ]]; then
-  LC_ALL=C awk '/Executed [0-9]+ tests?,/ { sub(/^[[:space:]]+/, ""); summary = $0 }
-    END { if (summary) print "Swift: " summary }' "$LOG/mac"
+  # SwiftPM can run several test bundles. Report each outer suite once.
+  LC_ALL=C awk '/^Test Suite .All tests. (passed|failed)/ { outer = 1; next }
+    outer && /^[[:space:]]*Executed [0-9]+ tests?,/ {
+      sub(/^[[:space:]]+/, ""); print "Swift: " $0; outer = 0
+    }' "$LOG/mac"
 else
   echo "Swift: skipped (SKIP_SWIFT=1)"
 fi

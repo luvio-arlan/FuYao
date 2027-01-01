@@ -10,17 +10,16 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SWIFT = ROOT / "apps/macos/Sources/FuYaoKit"
+SWIFT = ROOT / "apps/macos/Sources/EditCore"
 WIDTH, HEIGHT = 96, 54
 SECONDS, SHOTS = 36, 9
 
 
-def build_driver(output, name="ReadFilm", extra=()):
-    sources = ("FrameOptics", "ShotReaders", "ShotAllocator", *extra)
+def build_driver(output):
     subprocess.run([
         "swiftc", "-O", "-whole-module-optimization", "-swift-version", "6", "-parse-as-library",
-        *(SWIFT / f"{s}.swift" for s in sources),
-        ROOT / f"scripts/edit_check/{name}.swift", "-o", output
+        *sorted(SWIFT.glob("*.swift")),
+        ROOT / "scripts/edit_check/ReadFilm.swift", "-o", output
     ], check=True)
 
 

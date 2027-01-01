@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import FuYaoKit
+@testable import EditCore
 
 @MainActor final class EditBoardTests: XCTestCase {
     private func board(roles: [ShotRole] = [.opening, .detail, .closing]) async throws -> EditBoard {

@@ -1,5 +1,5 @@
 import XCTest
-@testable import FuYaoKit
+@testable import EditCore
 
 final class ShotAllocatorTests: XCTestCase {
     private func c(_ id: Int, _ start: Int, _ end: Int, _ motif: Int, _ first: UInt8, _ last: UInt8, _ scores: [Int]) -> ShotChoice {

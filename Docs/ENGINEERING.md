@@ -298,12 +298,14 @@ E9b 执行 `python3 -B scripts/compare_refresh.py > "$envdir/refresh.csv"`。在
 
 ### 多指针选片
 
-E11a 的 [ShotAllocator](../apps/macos/Sources/FuYaoKit/ShotAllocator.swift) 只读源时间区间与整数得分，不调用平台输入。最多 65,536 个候选、32 个位置，每个位置必须填满，否则不给出草稿。锁定指向候选编号，排除只针对相应候选。来源和修订归属由上层检查。按本轮测量在 128 个候选及以下采用直接扫描，`indexed: true` 可强制比较索引路径。
+剪辑算法在独立 SwiftPM 目标 [EditCore](../apps/macos/Sources/EditCore)，测试在 [EditCoreTests](../apps/macos/Tests/EditCoreTests)。只依赖 Foundation，输入为内存中的画面和时间约束，不负责文件选择、解码、模型请求或键鼠。用 `swift build --package-path apps/macos --target EditCore` 单独编译。Mac 原生测试和便携测试使用相同源码目录。
+
+E11a 的 [ShotAllocator](../apps/macos/Sources/EditCore/ShotAllocator.swift) 只读源时间区间与整数得分，不调用平台输入。最多 65,536 个候选、32 个位置，每个位置必须填满，否则不给出草稿。锁定指向候选编号，排除只针对相应候选。来源和修订归属由上层检查。按本轮测量在 128 个候选及以下采用直接扫描，`indexed: true` 可强制比较索引路径。
 
 ```sh
 d=$(mktemp -d)
 swiftc -O -whole-module-optimization -parse-as-library -swift-version 6 \
-  apps/macos/Sources/FuYaoKit/ShotAllocator.swift scripts/edit_check/Allocations.swift -o "$d/check"
+  apps/macos/Sources/EditCore/ShotAllocator.swift scripts/edit_check/Allocations.swift -o "$d/check"
 "$d/check" > "$d/allocations.csv"
 ./scripts/test_portable_swift.sh --filter ShotAllocatorTests
 ```
@@ -337,13 +339,13 @@ ffmpeg -nostdin -n -loglevel error -framerate 15 -pattern_type glob -i "$d/image
 python3 -B scripts/compare_readers.py "$d/read" --fps 15 --lighthouse "$d/sea.mp4"
 ```
 
-[ShotFilm](../apps/macos/Sources/FuYaoKit/FrameOptics.swift) 限 16–320 像素宽高，1–120 整数帧率，最多 16,384 帧、256 MiB。实验统一缩到 96 × 54。[ShotReaders](../apps/macos/Sources/FuYaoKit/ShotReaders.swift) 限同时 1–16 个任务，每批 1–256 帧。越过批次只借前文，不重复记完成数。所有切点和候选编号均从第 0 帧起算。画面变化估计会受压缩、曝光、抖动和淡入淡出影响。报告中的 `plan_valid` 只证明符合这些已知结构条件。
+[ShotFilm](../apps/macos/Sources/EditCore/FrameOptics.swift) 限 16–320 像素宽高，1–120 整数帧率，最多 16,384 帧、256 MiB。实验统一缩到 96 × 54。[ShotReaders](../apps/macos/Sources/EditCore/ShotReaders.swift) 限同时 1–16 个任务，每批 1–256 帧。越过批次只借前文，不重复记完成数。所有切点和候选编号均从第 0 帧起算。画面变化估计会受压缩、曝光、抖动和淡入淡出影响。报告中的 `plan_valid` 只证明符合这些已知结构条件。
 
 ### 改口和剪辑单
 
 `ShotReaders.Schedule` 将连续批次均分成至多 16 个源区间，每区间仅一个在途任务，收到一批再继续。回执必须精确匹配来源、区间、下一个起点、长度和新总数。区间之间顺序不限。前面的 E11b 耗时表是改用分区前的基线。
 
-[EditBoard](../apps/macos/Sources/FuYaoKit/EditBoard.swift) 按原片时钟复核每段、禁用帧、锁、分镜和原始分数。最近 64 次修改可撤销或重做。任何一次成功修改都换修订号，失败原样保留。新分支清掉重做。[EditSession](../apps/macos/Sources/FuYaoKit/EditSession.swift) 用主执行器接收结果，重算在后台。换片、改口、接管后废弃旧任务和未提交的导出凭据。停止保留同一份素材已经确认的版本。输出文件要先在私有目录生成并回读，只有最终发布一步能使用单次凭据。
+[EditBoard](../apps/macos/Sources/EditCore/EditBoard.swift) 按原片时钟复核每段、禁用帧、锁、分镜和原始分数。最近 64 次修改可撤销或重做。任何一次成功修改都换修订号，失败原样保留。新分支清掉重做。[EditSession](../apps/macos/Sources/EditCore/EditSession.swift) 用主执行器接收结果，重算在后台。换片、改口、接管后废弃旧任务和未提交的导出凭据。停止保留同一份素材已经确认的版本。输出文件要先在私有目录生成并回读，只有最终发布一步能使用单次凭据。
 
 ```sh
 ./scripts/test_portable_swift.sh --filter 'ShotReadersTests|EditBoardTests|EditSessionTests|ShotAllocatorTests'
@@ -433,7 +435,10 @@ python3 -B scripts/score.py --input "$out/replay.jsonl" --json > "$out/score.jso
 
 ## 分发前核对
 
-GitHub 的 [手动构建](../.github/workflows/macos-package.yml) 使用标准 Apple 芯片机器，确认架构与系统后执行完整无头门禁。默认只留 7 天构建产物。从 `main` 手动填写如 `v0.7.0-beta.1` 的标签时，单独的任务会对照版本和摘要，只创建未发布的草稿。发布前仍需从草稿下载校验，确认目标提交、签名说明和已知问题。
+GitHub 的 [手动构建](../.github/workflows/macos-package.yml) 使用标准 Apple 芯片机器，确认架构与系统后，按模式执行。
+
+- `practice-1` 和 `practice-5` 用开发包检查自有面板与练习窗口，分别跑 9 条和 45 条。只用合成内容和本地模拟服务，禁止窗口采集。检查页显示终态统计，不上传桌面和原始日志。图形会话不可用时记录失败，不算通过。
+- `package` 执行无头门禁，默认只留 7 天构建产物。从 `main` 手动填写如 `v0.7.0-beta.1` 的标签时，单独的任务会对照版本和摘要，只创建未发布的草稿。发布前仍需从草稿下载校验，确认目标提交、签名说明和已知问题。
 
 0.7.0（构建 6）首包只面向 Apple 芯片，最低 macOS 26。先在干净的 Mac 检出目录做以下验证。镜像脚本禁用开发脚本入口和可选本机推理组件，不打包用户资料、模型或凭据。保留云端模型与本机兼容端点配置。默认构建目录已存在时先另存，不覆盖旧镜像。
 

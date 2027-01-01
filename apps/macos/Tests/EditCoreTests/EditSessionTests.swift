@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import FuYaoKit
+@testable import EditCore
 
 @MainActor final class EditSessionTests: XCTestCase {
     private func source() throws -> ShotFilm {

@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import FuYaoKit
+@testable import EditCore
 
 private actor ReadLog {
     var events = [ShotReaders.Progress]()

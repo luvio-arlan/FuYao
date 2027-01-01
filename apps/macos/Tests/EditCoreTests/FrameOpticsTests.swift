@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import FuYaoKit
+@testable import EditCore
 
 final class FrameOpticsTests: XCTestCase {
     private func flat(_ grays: [UInt8], count: Int) throws -> ShotFilm {

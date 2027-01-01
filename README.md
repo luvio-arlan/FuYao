@@ -30,6 +30,7 @@
 | [SwiftUI 与 AppKit](apps/macos/Sources/FuYao) | 菜单栏、输入、语音反馈、指引与接管 |
 | [Swift 宿主](apps/macos/Sources/FuYaoKit) | 读取控件，绑定真实窗口，派发动作，回读结果 |
 | [Rust 核心](Core/crates) | 提取约束、核对对象身份与执行许可、解析模型响应、处理文件 |
+| [剪辑实验](apps/macos/Sources/EditCore) | 从画面选片、保留已锁片段和处理修订。独立编译，不操作桌面 |
 | [实验与验收](scripts) | 按独立终态核对成功、误操作、改口、停止和时延 |
 
 从 [AGENTS.md](AGENTS.md) 和 [Docs/STATUS.md](Docs/STATUS.md) 接手。Mac 运行 `./scripts/verify.sh`。Linux 首次运行 `bash scripts/cloud.sh setup`，之后用 `bash scripts/cloud.sh test`。构建与分发见[工程手册](Docs/ENGINEERING.md#构建和安装)。

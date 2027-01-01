@@ -13,6 +13,9 @@ let package = Package(
         .library(name: "FuYaoKit", targets: ["FuYaoKit"]),
     ],
     targets: [
+        // 只处理帧、区间和修订。没有窗口、执行器、模型或密钥依赖。
+        .target(name: "EditCore"),
+        .testTarget(name: "EditCoreTests", dependencies: ["EditCore"]),
         // C 头文件与 Rust 静态库之间的桥。
         .target(name: "CoreFFI", path: "Sources/CoreFFI", publicHeadersPath: "include"),
         // 存取钥匙串的小帮手，不随版本变。
