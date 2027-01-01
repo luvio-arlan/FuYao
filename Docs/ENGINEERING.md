@@ -15,6 +15,19 @@ bash scripts/cloud.sh test
 
 若另有 Swift 6.2 或更新版本，可用 `./scripts/test_portable_swift.sh`。需将 cargo、protoc 和 swift 放入 PATH。脚本离线构建 Rust，在临时 SwiftPM 包中链接同一静态库，使用实际 C 头文件和生产 Swift 源码。仅编入不依赖 AppKit 的部分。运行前后不替换 Mac 包，不需要桌面权限。全量 Swift 用仓库基线 Swift 6.4.4 做语法复核。
 
+## 同步源码
+
+GitHub 的 `luvio-arlan/FuYao` 主分支是云端和本地共用的源码基准。Mac 需已安装 Git。每次开工或测试前，双击仓库里的 [sync_main.command](../scripts/sync_main.command)，或在仓库根目录运行以下命令。单独下载的脚本默认使用 `~/FuYao-main`，也可以把已有工作区的目录路径作为最后一个参数。
+
+```sh
+./scripts/sync_main.command
+./scripts/sync_main.command --check
+```
+
+普通模式只从 GitHub 拉取。首次建立副本，已有工作区只在干净的 `main` 上快进。遇到其他分支、未跟踪文件、未提交修改、分叉或历史操作未完成，保留原路径，改用同级的 `原名-clean`。两个目录都不能更新时停止。以输出的完整提交号和工作区路径为准。只检查时加 `--check`，校验指定目录，不切换副本。断网或期间远端又有更新时不会报告同步成功。
+
+同步对象是 Git 源码。脚本不推送、不清理忽略文件、不安装应用，不复制钥匙串、模型或系统授权。新提交要再拉取才会出现，已发布应用固定在其版本对应的提交。可用 `python3 -B -m unittest discover -s scripts -p test_sync_main.py` 在隔离的本机仓库验证。
+
 ## 构建和安装
 
 使用 macOS 26、提供 Swift 6.2 与 macOS 26 SDK 的 Xcode、Rust 1.88 或更新版本、Python 3 和 zsh。完整检查还用到 rustfmt、Clippy 和 `protoc`。首次准备 Cargo 缓存需要网络。

@@ -35,4 +35,6 @@
 
 从 [AGENTS.md](AGENTS.md) 和 [Docs/STATUS.md](Docs/STATUS.md) 接手。Mac 运行 `./scripts/verify.sh`。Linux 首次运行 `bash scripts/cloud.sh setup`，之后用 `bash scripts/cloud.sh test`。构建与分发见[工程手册](Docs/ENGINEERING.md#构建和安装)。
 
+在 Mac 上双击 [scripts/sync_main.command](scripts/sync_main.command) 可从 GitHub 拉取最新源码。只做快进，有本地改动时保留原目录，使用旁边的干净副本。[核对版本与路径](Docs/ENGINEERING.md#同步源码)
+
 代码使用 [Apache-2.0](LICENSE)。品牌、第三方资源与模型许可见 [NOTICE](NOTICE)。
