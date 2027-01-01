@@ -69,6 +69,9 @@ public final class Actuator {
     private var typed: [String: (into: AXUIElement, old: String, expected: String?)] = [:]
     /// 要在这里动手了。返回指针到达还要多少秒；动作等它到了再做，看到的和发生的才是同一件事。
     public var onCue: ((Cue) -> Double)?
+    public var onCueResult: ((UUID, Bool) -> Void)?
+    var onPointerWait: ((String, Double) -> Void)?
+    private var pendingCue: (action: String, ticket: UUID)?
 
     /// 要把真正的点击交给别的应用了：扶摇先放开键盘。返回假表示用户正在扶摇里打字，这时候不抢。
     public var onYield: (() -> Bool)?
@@ -79,18 +82,48 @@ public final class Actuator {
         /// 屏幕坐标，左上角为原点。
         public let rect: CGRect
         public let title: String
-        public init(kind: Kind, rect: CGRect, title: String) { (self.kind, self.rect, self.title) = (kind, rect, title) }
+        /// A nil ticket is a local settings preview, never a platform action.
+        public let ticket: UUID?
+        public let reversible: Bool
+
+        public init(kind: Kind, rect: CGRect, title: String) {
+            self.init(kind:kind,rect:rect,title:title,ticket:nil,reversible:false)
+        }
+
+        fileprivate init(kind: Kind, rect: CGRect, title: String, ticket: UUID?, reversible: Bool) {
+            (self.kind, self.rect, self.title) = (kind, rect, title)
+            self.ticket = ticket
+            self.reversible = reversible
+        }
     }
 
     /// 指针在路上的时候，别的准备照做；到点再动手。中途叫停就不动。
-    private func cue(_ kind: Cue.Kind, _ rect: CGRect?, _ title: String) -> ContinuousClock.Instant? {
-        guard let rect, rect.width > 0, let wait = onCue?(Cue(kind: kind, rect: rect, title: title)), wait > 0 else { return nil }
-        return .now + .seconds(wait)
+    private func cue(_ action: String, _ kind: Cue.Kind, _ rect: CGRect?, _ title: String,
+                     reversible: Bool = false) -> ContinuousClock.Instant? {
+        guard let rect, rect.isUsable, let onCue, !Task.isCancelled else { return nil }
+        let id = UUID()
+        pendingCue = (action, id)
+        let wait = onCue(Cue(kind:kind, rect:rect, title:title, ticket:id, reversible:reversible))
+        guard wait.isFinite, wait > 0 else {
+            onPointerWait?(action,0)
+            return nil
+        }
+        return .now + .seconds(min(wait,0.9))
     }
 
     private func arrive(_ due: ContinuousClock.Instant?) async throws {
-        if let due { try await Task.sleep(until: due, clock: .continuous) }
+        if let due, let cue = pendingCue {
+            let start = Ledger.now
+            defer { onPointerWait?(cue.action,Ledger.now - start) }
+            try await Task.sleep(until: due, clock: .continuous)
+        }
         try Task.checkCancellation()
+    }
+
+    func cancelCue() {
+        guard let cue = pendingCue else { return }
+        pendingCue = nil
+        onCueResult?(cue.ticket,false)
     }
 
     static func running(_ id: String) -> NSRunningApplication? {
@@ -149,7 +182,7 @@ public final class Actuator {
         }
     }
 
-    func perform(_ d: CoreCommand.Dispatch, approval: Approval? = nil) async throws -> Outcome {
+    func perform(_ d: CoreCommand.Dispatch, approval: Approval? = nil, reversible: Bool = false) async throws -> Outcome {
         try Task.checkCancellation()
         if Self.semanticVerbs.contains(d.verb) || ["launch_url", "open_app", "quit_app", "arrange_window"].contains(d.verb) {
             guard !DesktopSession.unavailable else { throw AX.Failure.interrupted }
@@ -232,7 +265,7 @@ public final class Actuator {
         case "arrange_window":
             return try await arrange(d)
         case "invoke_menu", "click", "scroll", "type", "press_key":
-            return try await semantic(d, approval)
+            return try await semantic(d, approval, reversible:reversible)
         default:
             throw AX.Failure.refused
         }
@@ -296,7 +329,7 @@ public final class Actuator {
         return Outcome()
     }
 
-    private func semantic(_ d: CoreCommand.Dispatch, _ approval: Approval?) async throws -> Outcome {
+    private func semantic(_ d: CoreCommand.Dispatch, _ approval: Approval?, reversible: Bool) async throws -> Outcome {
         guard let app = workingApp, !app.isTerminated else { throw AX.Failure.noWindow }
         guard AX.may(app.bundleIdentifier) else { throw AX.Failure.notTrusted }
         guard let binding = bindings[d.actionId], binding.current(), binding.window.pid == app.processIdentifier,
@@ -308,7 +341,7 @@ public final class Actuator {
             // 要不要先问用户，由闸门按这处的字和所在的应用定，到这里已经有结论。
             guard d.verb == "click", let word = visual[d.actionId],
                   try await front(window.window, pid) else { throw AX.Failure.changed }
-            let due = cue(.press, word.rect, word.text)
+            let due = cue(d.actionId, .press, word.rect, word.text)
             prints[d.actionId] = await Scan.baseline(pid, rest: rest?.pid == pid ? rest?.print : nil)
             try await arrive(due)
             let now = try await WindowWords.read(window)
@@ -328,13 +361,13 @@ public final class Actuator {
         }
         if d.target.kind == "element", into == nil { throw AX.Failure.notFound(d.target.label ?? L("目标", "target")) }
         if let into, !window.contains(into) { throw AX.Failure.changed }
-        if d.verb == "type" { return try await type(d, into, window) }
+        if d.verb == "type" { return try await type(d, into, window, reversible:reversible) }
         let keyFocus = d.verb == "press_key" ? AX.focused(pid) : nil
         let hit = d.verb == "click" ? into : nil
         if let keyFocus, AX.protected(keyFocus), !["escape", "tab", "shift+tab"].contains(d.params["key"] ?? "") { throw AX.Failure.secret }
         let due: ContinuousClock.Instant? = switch d.verb {
-        case "click": cue(.press, binding.displayFrame, d.target.label ?? "")
-        case "scroll": cue(.scroll(up: ["up", "left"].contains(d.params["direction"])), ends[d.actionId].map { CGRect(x: $0.point.x - 60, y: $0.point.y - 60, width: 120, height: 120) } ?? (into ?? AX.window(pid)).flatMap(AX.frame), "")
+        case "click": cue(d.actionId, .press, binding.displayFrame, d.target.label ?? "")
+        case "scroll": cue(d.actionId, .scroll(up: ["up", "left"].contains(d.params["direction"])), ends[d.actionId].map { CGRect(x: $0.point.x - 60, y: $0.point.y - 60, width: 120, height: 120) } ?? (into ?? AX.window(pid)).flatMap(AX.frame), "")
         default: nil
         }
         let selectRow = hit != nil && binding.indexedRow && Self.plain(d)
@@ -431,7 +464,7 @@ public final class Actuator {
         if let e = end.element, AX.frame(e) != end.frame { throw AX.Failure.changed }
         try await Hands.rest()
         guard bindings[d.actionId]?.current() == true else { throw AX.Failure.changed }
-        _ = cue(.press, CGRect(x: end.point.x - 8, y: end.point.y - 8, width: 16, height: 16), "")
+        _ = cue(d.actionId, .press, CGRect(x: end.point.x - 8, y: end.point.y - 8, width: 16, height: 16), "")
         guard try await Keys.drag(from: a, to: end.point, pid: pid) else { throw AX.Failure.refused }
         return Outcome(way: "drag")
     }
@@ -579,7 +612,7 @@ public final class Actuator {
         guard focused(), valid(), !AX.protected(e) else { throw AX.Failure.changed }
     }
 
-    private func type(_ d: CoreCommand.Dispatch, _ into: AXUIElement?, _ window: Window) async throws -> Outcome {
+    private func type(_ d: CoreCommand.Dispatch, _ into: AXUIElement?, _ window: Window, reversible: Bool) async throws -> Outcome {
         let pid = window.pid
         guard let e = into ?? AX.focused(pid), window.contains(e) else { throw AX.Failure.notFound(L("输入框", "text field")) }
         guard !AX.protected(e) else { throw AX.Failure.secret }
@@ -589,7 +622,7 @@ public final class Actuator {
         let fence = bindings[d.actionId]?.form
         guard fence?.permits(text: text, replacing: replace) != false else { throw AX.Failure.refused }
         if replace && text.utf8.elementsEqual(old.utf8) { typed[d.actionId] = (e, old, text); return Outcome(detail: L("内容已一致", "Already up to date")) }
-        try await arrive(cue(.type, bindings[d.actionId]?.displayFrame, ""))
+        try await arrive(cue(d.actionId, .type, bindings[d.actionId]?.displayFrame, "", reversible:reversible && (replace || old.isEmpty || Self.sameFocus(e, pid))))
         guard let binding = bindings[d.actionId], binding.current(), !AX.protected(e),
               fence?.sameFocus() != false, binding.initialValue?.utf8.elementsEqual(old.utf8) == true,
               into != nil || Self.sameFocus(e, pid) else { throw AX.Failure.changed }
@@ -709,6 +742,10 @@ public final class Actuator {
     }
 
     func releaseChecks(_ id: String, committed: Bool) {
+        if let cue = pendingCue, cue.action == id {
+            pendingCue = nil
+            onCueResult?(cue.ticket,committed)
+        }
         back[id] = nil
         prints[id] = nil
         bars[id] = nil
@@ -729,6 +766,7 @@ public final class Actuator {
     }
 
     func forget() {
+        cancelCue()
         rest = nil
         started.removeAll()
         fileEffects.removeAll()

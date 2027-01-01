@@ -76,11 +76,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.summon()
         }
         pointer.home = { [panel] in panel.isVisible ? panel.bloom : nil }
-        engine.actuator.onCue = { [weak self, pointer, engine, ui] cue in
+        engine.actuator.onCueResult = { [pointer] id, verified in
+            pointer.resolve(id, verified: verified)
+        }
+        engine.actuator.onCue = { [weak self, pointer, weak engine, ui] cue in
             // 开始在别的窗口里动手了：先收小让开，只留一小条说在做什么。
             self?.stage.stepAside()
             ui.returning = false
-            if self?.panel.isVisible == true, engine.busy, Prefs.shared.tuck, ui.draft.isEmpty { ui.compact = true }
+            if self?.panel.isVisible == true, engine?.busy == true, Prefs.shared.tuck, ui.draft.isEmpty { ui.compact = true }
             self?.panel.protect(cue.rect)
             return pointer.go(cue)
         }

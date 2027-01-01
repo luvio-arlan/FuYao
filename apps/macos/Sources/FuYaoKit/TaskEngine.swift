@@ -316,6 +316,9 @@ public final class TaskEngine {
         ledger = Ledger(url: support?.appending(path: "activity.jsonl"), recording: recordActivity,
                         legacy: support?.appending(path: "ledger.jsonl"))
         inflight = support?.appending(path: "inflight.json")
+        actuator.onPointerWait = { [weak self] id, elapsed in
+            self?.ledger.trace("pointer_wait", ["action_id": id, "ms": elapsed])
+        }
         dictation.onPartial = { [weak self] in self?.hear($0) }
         dictation.onFinal = { [weak self] in self?.heard($0) }
         dictation.onInterrupt = { [weak self] in
@@ -867,6 +870,7 @@ public final class TaskEngine {
     private func interruptHands() {
         deliveryGate.freeze()
         recentTarget = nil
+        actuator.cancelCue()
         for work in executing.values { work.cancel() }
         approvalChecks.removeAll()
     }
@@ -1646,7 +1650,8 @@ public final class TaskEngine {
             let out = try await ledger.withDeliveryTrace(d.actionId) {
                 try await work.run {
                     defer { actuator.giveBack() }
-                    return try await actuator.perform(d, approval: approvalChecks[d.actionId])
+                    return try await actuator.perform(d, approval: approvalChecks[d.actionId],
+                                                      reversible: risk[d.actionId] == "reversible")
                 }
             }
             receipt["status"] = "accepted"

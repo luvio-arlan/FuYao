@@ -189,6 +189,12 @@ FUYAO_TEST_PROFILE=release FUYAO_MEASURE_SCENE=1 ./scripts/test_portable_swift.s
 
 开发版用 `FUYAO_WINDOW_WAIT=whole` 强制全窗，`target` 启用候选。旧 `probe_loop.py` 固定全窗。`compare_wait.py 新目录 --run --repeat 20` 按固定种子交替两个策略，保留 360 次独立进程的窗口判定和 v1、v2 脱敏轨迹。去掉 `--run` 可重算。v2 的 `wait_policy.policy` 记录实选策略，`target_wait` 只记录尝试第三帧判定的动作、关联号、用时与 `local` 或 `whole`。全窗先稳定不计为命中。对照复查策略、请求轮数、独立回执、核验归属及定稿到报告的时钟。0 为达标，1 为有失败或未达阈值，2 为记录不完整、条件不符或样本不足。任一动态分组完全没有实际命中不能宣称加速。
 
+### 指针与执行时序
+
+实际动作的 `Actuator.Cue` 有临时票号，仅保存在内存。无票号是设置或走查演示，不触发动作。指针不接收事件，也不操作系统鼠标。移动和轮廓表示准备。核验通过并到达后才在当前目标上绽放或显示滚动反馈。取消、拒绝或待核验会撤下对应指针，下一次移动替代旧提示。没有指针也执行相同的授权、对象、焦点和投递检查。减少动态效果时静态标记目标，不播放飞行、尾迹和绽放。
+
+从容档保留最多 900 ms 的跟随，快速档不等指针。均衡档对核心判为 `reversible`，且明确替换、原值为空或已经聚焦的输入并行呈现。其余保持原来最多 300 ms 的移动预算。v2 的 `pointer_wait.ms` 记录等待指针实际让出的时间，已扣除之前重叠的准备，不是图层显示耗时。拖动最后落点仅作提示，仍由物理投递和配对释放约束。
+
 ## 诊断日志和 v1 计分边界
 
 启用诊断后，[LedgerStorage](../apps/macos/Sources/FuYaoKit/LedgerStorage.swift) 过滤字段再写入 `activity.jsonl`，到上限轮换为 `activity.previous.jsonl`。写入可能丢失，日志缺项要标为未知。下面只检查[合成样例](../fixtures/bench_v0/telemetry.example.jsonl)。

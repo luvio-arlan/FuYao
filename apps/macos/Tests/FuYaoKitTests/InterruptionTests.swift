@@ -28,7 +28,12 @@ final class InterruptionTests: XCTestCase {
     func testStopDuringPointerFlightPreventsClick() async throws {
         let (e, r) = try await board()
         var inFlight = false
-        e.actuator.onCue = { _ in inFlight = true; return 0.24 }
+        var presented: UUID?, finished = [UUID]()
+        e.actuator.onCue = { cue in presented = cue.ticket; inFlight = true; return 0.24 }
+        e.actuator.onCueResult = { id, verified in
+            XCTAssertFalse(verified)
+            finished.append(id)
+        }
         e.submit("点击存草稿")
         await until { inFlight }
         let t = Ledger.now
@@ -36,6 +41,7 @@ final class InterruptionTests: XCTestCase {
         await until { !e.busy }
         XCTAssertLessThan(Ledger.now - t, 120)
         try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(finished, [try XCTUnwrap(presented)])
         XCTAssertEqual(r.status.stringValue, "草稿")
         XCTAssertEqual(e.steps.first?.status, .stopped)
         XCTAssertFalse(e.ledger.events.contains { $0.name == "platform_accepted" })
@@ -44,13 +50,24 @@ final class InterruptionTests: XCTestCase {
     func testNewInstructionReplacesAPendingKeystroke() async throws {
         let (e, r) = try await board()
         var inFlight = false
-        e.actuator.onCue = { _ in inFlight = true; return 0.2 }
+        var issued = [UUID](), acknowledged = [UUID](), dropped = [UUID]()
+        e.actuator.onCue = { cue in
+            if let ticket = cue.ticket { issued.append(ticket) }
+            inFlight = true
+            return 0.2
+        }
+        e.actuator.onCueResult = { id, verified in
+            if verified { acknowledged.append(id) } else { dropped.append(id) }
+        }
         e.submit("输入旧内容")
         await until { inFlight }
         e.submit("输入新内容")
         await until { !e.busy }
         XCTAssertEqual(r.heading.stringValue, "新内容")
         XCTAssertEqual(e.steps.map(\.status), [.stopped, .verified])
+        XCTAssertEqual(issued.count,2)
+        XCTAssertEqual(dropped,[try XCTUnwrap(issued.first)])
+        XCTAssertEqual(acknowledged,[try XCTUnwrap(issued.last)])
     }
 
     func testSwitchingFieldsDuringFlightDoesNotType() async throws {

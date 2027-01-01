@@ -41,7 +41,7 @@ struct GeneralPage: View {
     private var paceDetail: String {
         switch prefs.pace {
         case .calm: L("放慢移动，方便跟上每一步", "Follow each movement at a slower pace")
-        case .even: L("等指针到位，最多 0.3 秒", "Wait up to 0.3 seconds for the pointer")
+        case .even: L("可撤销的输入可与指针同步进行，其他动作最多等 0.3 秒", "Type reversible edits while the pointer moves. Other actions wait up to 0.3 seconds.")
         case .fast: L("操作时不等指针", "Act without waiting for the pointer")
         }
     }
