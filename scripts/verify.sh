@@ -2,6 +2,7 @@
 # 全部门禁：Rust 与 Swift 的测试、lint、素材与计分自检、品牌图形是否与源头一致。
 # 互不依赖的几组同时跑，任何一组失败都算失败。SKIP_SWIFT=1 可跳过 Swift。
 set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LOG="$(mktemp -d "${TMPDIR:-/tmp}/fuyao-verify.XXXXXXXX")"
 typeset -A JOBS
@@ -17,21 +18,14 @@ rust() {
   cargo build --offline --locked -p fuyaffi
   python3 "$ROOT/scripts/check_local_routes.py" --debug
   python3 "$ROOT/scripts/check_form_constraints.py" --debug
-  FUYAO_TEST_PROFILE=debug python3 "$ROOT/scripts/test_agent_episodes.py"
   python3 "$ROOT/scripts/check_office.py" --debug
+  # The episode suite loads the debug FFI. Discover every suite after the library is ready.
+  cd "$ROOT"
+  FUYAO_TEST_PROFILE=debug python3 -m unittest discover -s scripts -p 'test_*.py'
 }
 bench() {
   cd "$ROOT"
   python3 fixtures/bench.py check
-  python3 scripts/test_score.py
-  python3 scripts/test_trace_score.py
-  python3 scripts/test_local_voice.py
-  python3 scripts/test_model_scenarios.py
-  python3 scripts/test_probe_phrasing.py
-  python3 scripts/test_probe_loop.py
-  python3 scripts/test_summarize_loop.py
-  python3 -B -m unittest discover -s scripts -p 'test_compare_*.py'
-  python3 -B scripts/test_distribution.py
   python3 scripts/third_party.py
   python3 fixtures/bench.py selftest
 }
@@ -59,6 +53,7 @@ done
 if [[ -f "$LOG/rust" ]]; then
   LC_ALL=C awk '/^test result:/ { pass += $4; fail += $6; ignore += $8; runs++ }
     END { if (runs) printf "Rust: %d passed, %d failed, %d ignored (includes test-support)\n", pass, fail, ignore }' "$LOG/rust"
+  LC_ALL=C awk '/^Ran [0-9]+ tests? in / { print "Python: " $0 }' "$LOG/rust"
 fi
 if [[ -f "$LOG/mac" ]]; then
   LC_ALL=C awk '/Executed [0-9]+ tests?,/ { sub(/^[[:space:]]+/, ""); summary = $0 }

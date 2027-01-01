@@ -37,7 +37,7 @@ open -n --env FUYAO_SUPPORT_DIR="$(mktemp -d)" "build/dev/扶摇开发版.app"
 
 | 要确认的行为 | 命令和限制 |
 | --- | --- |
-| 工作区回归 | `./scripts/verify.sh` 覆盖 Rust 检查、Swift 单测、素材和计分自检，并重新生成品牌文件核对一致性。用 `FUYAO_KEEP_LOGS=1` 留下日志 |
+| 工作区回归 | `./scripts/verify.sh` 覆盖 Rust、Swift、素材、计分和品牌一致性。调试版 FFI 编译后用 unittest 自动发现 `scripts/test_*.py`。用 `FUYAO_KEEP_LOGS=1` 留下日志 |
 | 无可用桌面 | `FUYAO_HEADLESS=1 ./scripts/verify.sh` 跳过要求交互窗口的用例。用 `SKIP_SWIFT=1` 可跳过整个 Swift 组。报告时列出跳过项 |
 | 安装和替换 | `./scripts/test_install.sh` 只操作临时目录中的模拟应用 |
 | 面板布局 | 打好开发包后执行 `python3 scripts/panel_check.py`，需要图形会话 |
