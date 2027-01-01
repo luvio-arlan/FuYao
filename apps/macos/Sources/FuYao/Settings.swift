@@ -211,8 +211,11 @@ struct SettingsView: View {
                     }
                 }
             }.scrollBounceBehavior(.basedOnSize)
-            Text(L("版本 ", "Version ") + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""))
+            Text(verbatim: "\(AppBuild.version) (\(AppBuild.number))" +
+                 (AppBuild.revision.isEmpty ? "" : "  ·  \(AppBuild.revision.prefix(8))"))
                 .font(.fyCaption).foregroundStyle(Ink.quiet)
+                .lineLimit(1).monospacedDigit().textSelection(.enabled)
+                .help(AppBuild.revision.isEmpty ? L("本机构建", "Local build") : AppBuild.revision)
                 .padding(.leading, 12).padding(.bottom, 19)
         }
         .padding(.top, 54).padding(.horizontal, 13)

@@ -12,6 +12,11 @@ if [[ -e "$OUT" || -L "$OUT" ]]; then
   print -u2 "Move the previous build/distribution first. Nothing replaced."
   exit 2
 fi
+REVISION="$(git rev-parse --verify HEAD)"
+if [[ "$REVISION" != "${GITHUB_SHA:-$REVISION}" || -n "$(git status --porcelain --untracked-files=normal)" ]]; then
+  print -u2 "Build the distribution from a clean checkout of the requested commit."
+  exit 2
+fi
 FUYAO_LOCAL=0 ./scripts/package_app.sh
 APP="$ROOT/build/FuYao.app"
 NAME="$(python3 -B scripts/inspect_distribution.py --bundle "$APP")"
@@ -23,7 +28,8 @@ verify_app() {
   for resource in LICENSE NOTICE Rust-LICENSES.txt AppIcon.icns; do
     [[ -s "$app/Contents/Resources/$resource" ]] || return 1
   done
-  python3 -B scripts/inspect_distribution.py --bundle "$app"
+  "$app/Contents/MacOS/FuYao" --diagnose |
+    python3 -B scripts/inspect_distribution.py --bundle "$app" --launch-revision "$REVISION"
 }
 verify_app "$APP"
 STAGE="$(mktemp -d "$ROOT/build/.fuyao-image.XXXXXXXX")"

@@ -1,10 +1,11 @@
 """Check the production bundle identity and the downloaded disk image against its manifest."""
 import argparse
 import hashlib
-from pathlib import Path
+import json
 import plistlib
 import re
-
+import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -31,6 +32,17 @@ def check_manifest(text, info):
     return match[1]
 
 
+def check_launch(info, report, revision):
+    if not re.fullmatch(r"[0-9a-f]{40}", revision) or info.get("FuYaoGitRevision") != revision:
+        raise ValueError("bundle revision differs from the requested Git commit")
+    if (not isinstance(report, dict) or report.get("revision") != revision
+            or report.get("bundle") != info["CFBundleIdentifier"]
+            or report.get("version") != info["CFBundleShortVersionString"]
+            or report.get("build") != info["CFBundleVersion"]
+            or report.get("localRunner") is not False or report.get("metalLibrary") is not False):
+        raise ValueError("unexpected identity or bundled runner in launch report")
+
+
 def inspect(directory, info):
     filename = name(info)
     checksum = directory / "SHA256SUMS"
@@ -55,12 +67,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, nargs="?")
     parser.add_argument("--bundle", type=Path)
+    parser.add_argument("--launch-revision", help="compare the app's --diagnose output on stdin")
     options = parser.parse_args()
     source = plistlib.loads((ROOT / "apps/macos/Info.plist").read_bytes())
     if options.bundle:
         installed = plistlib.loads((options.bundle / "Contents/Info.plist").read_bytes())
         if name(installed) != name(source):
             raise ValueError("packaged build differs from the source version")
+        if options.launch_revision is not None:
+            check_launch(installed, json.load(sys.stdin), options.launch_revision)
+    elif options.launch_revision is not None:
+        parser.error("--launch-revision requires --bundle")
     if options.directory:
         print(inspect(options.directory, source), name(source))
     else:

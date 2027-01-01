@@ -1,14 +1,13 @@
 """Portable contract tests for the Apple silicon release boundary."""
-import plistlib
 import hashlib
-from pathlib import Path
+import plistlib
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 import inspect_distribution as distribution
-
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -32,9 +31,28 @@ class DistributionTests(unittest.TestCase):
         script = ROOT / "scripts/build_distribution.sh"
         subprocess.run(["zsh", "-n", script], check=True)
         if sys.platform != "darwin":
-            result = subprocess.run([script], text=True, capture_output=True)
+            result = subprocess.run([script], text=True, capture_output=True, check=False)
             self.assertEqual(result.returncode, 2)
             self.assertIn("arm64", result.stderr)
+
+    def test_running_bundle_reports_the_exact_build_without_a_local_runner(self):
+        revision = "abcd" * 10
+        installed = {**self.info, "FuYaoGitRevision": revision}
+        report = {"bundle": self.info["CFBundleIdentifier"], "version": self.info["CFBundleShortVersionString"],
+                  "build": self.info["CFBundleVersion"], "revision": revision, "localRunner": False,
+                  "metalLibrary": False, "microphone": False}
+        distribution.check_launch(installed, report, revision)
+        for key, value in [("bundle", "app.fuyao.mac.dev"), ("build", "1"), ("version", ""),
+                           ("revision", "f" * 40), ("localRunner", True), ("metalLibrary", 0)]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                distribution.check_launch(installed, {**report, key: value}, revision)
+        for expected in [revision[:7], "x" * 40, "f" * 40]:
+            with self.subTest(expected=expected), self.assertRaises(ValueError):
+                distribution.check_launch(installed, report, expected)
+        with self.assertRaises(ValueError):
+            distribution.check_launch(self.info, report, revision)
+        with self.assertRaises(ValueError):
+            distribution.check_launch(installed, {}, revision)
 
     def test_asset_names_and_bytes_are_required(self):
         digest = "a" * 64

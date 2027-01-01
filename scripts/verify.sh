@@ -45,7 +45,12 @@ for n in ${(k)JOBS}; do
     echo "✗ $n"
     # An early failed assertion can be thousands of lines away from the
     # final summary. Show a bounded excerpt even for non-UTF8 byte dumps.
-    LC_ALL=C awk '/: error: |^error: |failed \(|panicked at|^FAIL:|^ERROR:|Error: / && !seen[$0]++ && count++ < 12 { print substr($0,1,360) }' "$LOG/$n"
+    LC_ALL=C awk '
+      /Test Case .* started/ { active = $0 }
+      /Test Case .* (passed|failed|skipped)/ { active = "" }
+      /: error: |^error: |[Ff]atal error:|panicked at|^FAIL:|^ERROR:|Error: |[Ss]ignal [0-9]|[Aa]ssertion failed/ && !seen[$0]++ && count++ < 15 { print substr($0,1,360) }
+      END { if (active) print "error: last test without a result: " substr(active,1,240) }
+    ' "$LOG/$n"
     LC_ALL=C tail -25 "$LOG/$n" | LC_ALL=C cut -c1-300
     bad=1
   fi

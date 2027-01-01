@@ -41,6 +41,11 @@ mkdir -p "$MAC" "$RES/Samples/quotes" "$RES/Samples/todos" "$RES/Vendors"
 cp "$BIN" "$MAC/FuYao"
 strip -x "$MAC/FuYao"
 cp Info.plist "$CONTENTS/"
+# 只给无本地改动的 Git 构建标记提交，避免把试验副本当作已发布源码。
+if [[ -e "$ROOT/.git" ]] && revision="$(git -C "$ROOT" rev-parse --verify HEAD)" &&
+   changes="$(git -C "$ROOT" status --porcelain --untracked-files=normal)" && [[ -z "$changes" ]]; then
+  plutil -insert FuYaoGitRevision -string "$revision" "$CONTENTS/Info.plist"
+fi
 cp -R Resources/*.lproj "$RES/"
 plutil -convert binary1 "$RES"/*.lproj/InfoPlist.strings
 if (( DEV )); then

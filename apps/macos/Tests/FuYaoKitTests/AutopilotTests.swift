@@ -67,13 +67,21 @@ private final class FakeModel: @unchecked Sendable {
 @MainActor
 final class AutopilotTests: XCTestCase {
     private var dir: URL!
+    private var previousLanguage: AppLanguage!
 
     override func setUp() async throws {
+        // 练习窗口和模型回执的中文断言不能依赖运行机器的首选语言。
+        _ = Prefs.shared
+        previousLanguage = AppLanguage.usesEnglish ? .english : .chinese
+        AppLanguage.apply(.chinese)
         dir = FileManager.default.temporaryDirectory.appending(path: "fuyao-pilot-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
 
-    override func tearDown() async throws { try? FileManager.default.removeItem(at: dir) }
+    override func tearDown() async throws {
+        AppLanguage.apply(previousLanguage)
+        try? FileManager.default.removeItem(at: dir)
+    }
 
     private func engine(_ m: FakeModel? = nil, base: String? = nil) -> TaskEngine {
         let e = TaskEngine(support: nil)
@@ -166,16 +174,19 @@ final class AutopilotTests: XCTestCase {
     }
 
     func testNothingLeavesForTheCloudUntilTheUserSaysYes() async {
-        let e = engine(base: "https://model.invalid/v1")
-        e.submit("替我写一首关于海的诗，发到 13812345678")
-        for _ in 0..<200 where e.consent == nil { try? await Task.sleep(for: .milliseconds(5)) }
-        XCTAssertEqual(e.consent?.host, "model.invalid")
-        XCTAssertEqual(e.consent?.masked, ["1 个手机号"])
-        XCTAssertEqual(e.egressBytes, 0)
-        e.stop()
-        await settle(e)
-        XCTAssertNil(e.consent)
-        XCTAssertEqual(e.egressBytes, 0)
+        for (language, label) in [(AppLanguage.chinese, "1 个手机号"), (.english, "1 × phone number")] {
+            AppLanguage.apply(language)
+            let e = engine(base: "https://model.invalid/v1")
+            e.submit("替我写一首关于海的诗，发到 13812345678")
+            for _ in 0..<200 where e.consent == nil { try? await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertEqual(e.consent?.host, "model.invalid")
+            XCTAssertEqual(e.consent?.masked, [label])
+            XCTAssertEqual(e.egressBytes, 0)
+            e.stop()
+            await settle(e)
+            XCTAssertNil(e.consent)
+            XCTAssertEqual(e.egressBytes, 0)
+        }
     }
 
     func testApprovalCannotTransferAfterSwitchOrStop() async throws {

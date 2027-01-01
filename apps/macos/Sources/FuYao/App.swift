@@ -414,6 +414,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openSettings() { settings.show(.general) }
 }
 
+enum AppBuild {
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    static let number = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+    static let revision = Bundle.main.object(forInfoDictionaryKey: "FuYaoGitRevision") as? String ?? ""
+}
+
 @main
 @MainActor
 enum FuYaoMain {
@@ -424,7 +430,7 @@ enum FuYaoMain {
             let app = Bundle.main
             let report: [String: Any] = [
                 "bundle": app.bundleIdentifier ?? "",
-                "version": app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+                "version": AppBuild.version, "build": AppBuild.number, "revision": AppBuild.revision,
                 "control": AX.trusted, "controlAll": AX.everywhere,
                 "microphone": AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
                 "windowCapture": CGPreflightScreenCaptureAccess(),
